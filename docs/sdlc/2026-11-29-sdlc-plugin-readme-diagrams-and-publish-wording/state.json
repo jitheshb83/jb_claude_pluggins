@@ -20,6 +20,14 @@
     {
       "at": "2026-11-29T19:02:18+01:00",
       "event": "approved plan"
+    },
+    {
+      "at": "2026-11-29T19:04:00+01:00",
+      "event": "approved build"
+    },
+    {
+      "at": "2026-11-29T19:06:03+01:00",
+      "event": "reopened build: review fixes"
     }
   ]
 }

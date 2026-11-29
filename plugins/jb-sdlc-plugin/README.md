@@ -33,8 +33,8 @@ flowchart TD
 %%{init: {"theme": "base", "themeVariables": {"fontFamily": "ui-sans-serif, system-ui", "fontSize": "14px", "lineColor": "#64748B", "edgeLabelBackground": "#F1F5F9"}}}%%
 flowchart TD
     C(["Claude runs Bash or edits a file"]):::actor --> G{"gate.py<br/>before the call"}:::gate
-    G -- "code edit before approval,<br/>force push, merge, hooks off" --> X["Refused"]:::stop
-    G -- "plain commit, feature push,<br/>gh pr create" --> A{"You confirm?"}:::gate
+    G -- "early code edit, bad commit,<br/>gh merge, hooks off,<br/>other push or PR forms,<br/>deleting uncommitted docs" --> X["Refused"]:::stop
+    G -- "commit that passes checks,<br/>plain feature push,<br/>gh pr create" --> A{"You confirm?"}:::gate
     A -- no --> N["Not run"]:::stop
     A -- yes --> RUN["Call runs"]:::core
     G -- otherwise --> RUN
@@ -68,7 +68,7 @@ flowchart TD
 | `hooks/session.py` | SessionStart | Routes this session's git through `githooks/` (via `CLAUDE_ENV_FILE`; no repo or global config changes). |
 | `githooks/` | git hooks | `pre-push` refuses any push from a Claude session unless the gate just asked you and you confirmed (a one-shot, 60-second token bound to the branch and commit). `pre-commit` runs the fresh-branch check and refuses code commits before plan approval. `pre-merge-commit` refuses merges into the base, and `reference-transaction` refuses moving `main`/`master` anywhere except to `origin/<base>`, so `git pull` still works. All of them hand off to the repo's own hooks. |
 | `hooks/drift.py` | PostToolUse (Bash) | Checks results, not command text: reports code files changed since the feature started while the plan is unapproved. |
-| `hooks/gate.py` | PreToolUse | Thin early warning: patterns rather than a shell parser. Edit/Write to code before plan approval and to `state.json` are refused. In Bash a plain `git commit`, feature-branch `git push` or `gh pr create` asks you to confirm; it refuses other forms of publishing, `gh pr merge`, `gh api` writes to PRs, switching the hooks off (`--no-verify`, `core.hooksPath`, `CLAUDECODE`/`SDLC_*`/`GIT_CONFIG_*`), and `git commit` on a stale branch or before approval. |
+| `hooks/gate.py` | PreToolUse | Thin early warning: patterns rather than a shell parser. Edit/Write to code before plan approval and to `state.json` are refused. In Bash a plain `git commit`, feature-branch `git push` or `gh pr create` asks you to confirm; it refuses other `git push` and `gh pr create` forms, `gh pr merge`, `gh api` writes to PRs, switching the hooks off (`--no-verify`, `core.hooksPath`, `CLAUDECODE`/`SDLC_*`/`GIT_CONFIG_*`), and `git commit` on a stale branch or before approval. |
 | `scripts/sdlc.py` | stdlib CLI | `new`, `track`, `status`, `approve`, `reopen`, `revert-drift`, `abandon`, `check-diagrams`, `check-branch`. |
 | `references/diagrams.md` | — | Mermaid house style (muted, semantic palette that works in light and dark themes) and templates: user flow, change map, sequence, lanes, state, ER. |
 
@@ -144,7 +144,7 @@ docs/sdlc/2026-11-20-card-import/
   spec.md      full track only: problem, ACs, non-goals
   plan.md      (lite: goal + ACs +) files, steps, AC→test map, verification
   review.md    AC table, findings, Verdict
-  pr.md        PR description for you to use when you push
+  pr.md        PR description used when the branch is published
   state.json   track, branch, base, approvals (written only by sdlc.py)
 ```
 
@@ -218,6 +218,8 @@ undo local controls. Enforcement works in layers, strongest first:
    uncommitted. `sdlc.py abandon --note` drops a feature on your say-so.
 
 **What the hooks can't check:**
+- other `gh` commands that publish, such as `gh release create`: the gate
+  doesn't match them;
 - whether an approval was really typed by you (the skills require your
   words in `--note`);
 - `gh pr create` hidden inside `bash -c` or `$(…)` without one of the patterns

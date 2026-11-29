@@ -44,7 +44,7 @@ $SDLC new "<short title>" --track lite  # or --track full; branches off main for
   or `sdlc-spec` (full).
 - **Active feature:** invoke the skill for its `phase`. If a gate shows
   `stale`, the artifact changed after approval, so return to that phase.
-- **`done`:** handed off. The user pushes and opens the PR; the next feature starts from a fresh `main`.
+- **`done`:** handed off. Publishing needs the user's confirmation (`sdlc-ship` step 6); the next feature starts from a fresh `main`.
 
 State lives on disk (`docs/sdlc/<date>-<slug>/state.json`), so after `/clear`
 the router hook re-announces the active phase. Resuming is cheap, and the
@@ -152,7 +152,7 @@ branch and worktree. Each task also gets its own PR.
    task.
 3. Spawn one `sdlc-builder` per task in a single message, each told to work
    only under its worktree's absolute path. Review the same way, then hand
-   each one off separately. The user pushes each branch.
+   each one off separately. The user confirms each branch's push and PR.
 
 Don't run tasks in parallel if they touch the same files, or if one depends
 on another. In those cases, chain them.
