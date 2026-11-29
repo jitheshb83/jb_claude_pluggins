@@ -1,0 +1,59 @@
+{
+  "title": "Google notify plugin docs and agent tool limit",
+  "slug": "google-notify-plugin-docs-and-agent-tool-limit",
+  "track": "lite",
+  "branch": "feature/google-notify-plugin-docs-and-agent-tool-limit",
+  "base": "main",
+  "created": "2026-11-29T18:47:37+01:00",
+  "approvals": {
+    "plan": {
+      "at": "2026-11-29T18:50:58+01:00",
+      "note": "approved in plan mode (ExitPlanMode); user's words on the changes: 'looks good', 'Enforce it'",
+      "sha256": "6bd22bdd3efb9446d399a57fbe4e903c19f2837b610ac4b987709dcfdfbf129c"
+    },
+    "build": {
+      "at": "2026-11-29T18:54:34+01:00",
+      "note": "",
+      "evidence": "review fixes 68f6abc: both README blocks render; script compiles and errors correctly without --account; plugin validate passed; tool-list check from dd6955f (tools line unchanged)"
+    },
+    "review": {
+      "at": "2026-11-29T18:55:11+01:00",
+      "note": "7 fixed (one partly), 1 nit deferred, 1 pre-existing follow-up",
+      "sha256": "b284e7360578f61204be69caf07f661550559f2d04e37a65b2df9164f91c9849"
+    },
+    "ship": {
+      "at": "2026-11-29T18:55:12+01:00",
+      "note": ""
+    }
+  },
+  "history": [
+    {
+      "at": "2026-11-29T18:47:37+01:00",
+      "event": "created"
+    },
+    {
+      "at": "2026-11-29T18:50:58+01:00",
+      "event": "approved plan"
+    },
+    {
+      "at": "2026-11-29T18:52:03+01:00",
+      "event": "approved build"
+    },
+    {
+      "at": "2026-11-29T18:54:04+01:00",
+      "event": "reopened build: review fixes"
+    },
+    {
+      "at": "2026-11-29T18:54:34+01:00",
+      "event": "approved build"
+    },
+    {
+      "at": "2026-11-29T18:55:11+01:00",
+      "event": "approved review"
+    },
+    {
+      "at": "2026-11-29T18:55:12+01:00",
+      "event": "approved ship"
+    }
+  ]
+}
