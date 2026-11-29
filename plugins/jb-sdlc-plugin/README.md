@@ -33,8 +33,8 @@ flowchart TD
 %%{init: {"theme": "base", "themeVariables": {"fontFamily": "ui-sans-serif, system-ui", "fontSize": "14px", "lineColor": "#64748B", "edgeLabelBackground": "#F1F5F9"}}}%%
 flowchart TD
     C(["Claude runs Bash or edits a file"]):::actor --> G{"gate.py<br/>before the call"}:::gate
-    G -- "early code edit, bad commit,<br/>gh merge, hooks off,<br/>other push or PR forms,<br/>deleting uncommitted docs" --> X["Refused"]:::stop
-    G -- "commit that passes checks,<br/>plain feature push,<br/>gh pr create" --> A{"You confirm?"}:::gate
+    G -- "early code edit, state.json edit,<br/>bad commit, gh merge, hooks off,<br/>other push, PR or release forms,<br/>changes to existing releases,<br/>deleting uncommitted docs" --> X["Refused"]:::stop
+    G -- "plain commit that passes checks,<br/>plain feature push,<br/>plain PR or release creation" --> A{"You confirm?"}:::gate
     A -- no --> N["Not run"]:::stop
     A -- yes --> RUN["Call runs"]:::core
     G -- otherwise --> RUN
@@ -68,7 +68,7 @@ flowchart TD
 | `hooks/session.py` | SessionStart | Routes this session's git through `githooks/` (via `CLAUDE_ENV_FILE`; no repo or global config changes). |
 | `githooks/` | git hooks | `pre-push` refuses any push from a Claude session unless the gate just asked you and you confirmed (a one-shot, 60-second token bound to the branch and commit). `pre-commit` runs the fresh-branch check and refuses code commits before plan approval. `pre-merge-commit` refuses merges into the base, and `reference-transaction` refuses moving `main`/`master` anywhere except to `origin/<base>`, so `git pull` still works. All of them hand off to the repo's own hooks. |
 | `hooks/drift.py` | PostToolUse (Bash) | Checks results, not command text: reports code files changed since the feature started while the plan is unapproved. |
-| `hooks/gate.py` | PreToolUse | Thin early warning: patterns rather than a shell parser. Edit/Write to code before plan approval and to `state.json` are refused. In Bash a plain `git commit`, feature-branch `git push` or `gh pr create` asks you to confirm; it refuses other `git push` and `gh pr create` forms, `gh pr merge`, `gh api` writes to PRs, switching the hooks off (`--no-verify`, `core.hooksPath`, `CLAUDECODE`/`SDLC_*`/`GIT_CONFIG_*`), and `git commit` on a stale branch or before approval. |
+| `hooks/gate.py` | PreToolUse | Thin early warning: patterns rather than a shell parser. Edit/Write to code before plan approval and to `state.json` are refused. In Bash a plain `git commit`, feature-branch `git push`, `gh pr create|new` or `gh release create|new` asks you to confirm; it refuses other forms of the push and the creations, `gh pr merge`, `gh release delete|delete-asset|edit|upload`, `gh api` writes to PRs, merges and releases, switching the hooks off (`--no-verify`, `core.hooksPath`, `CLAUDECODE`/`SDLC_*`/`GIT_CONFIG_*`), and `git commit` on a stale branch or before approval. A non-plain commit (chained or wrapped) that passes those checks is not refused: it runs without the prompt. |
 | `scripts/sdlc.py` | stdlib CLI | `new`, `track`, `status`, `approve`, `reopen`, `revert-drift`, `abandon`, `check-diagrams`, `check-branch`. |
 | `references/diagrams.md` | — | Mermaid house style (muted, semantic palette that works in light and dark themes) and templates: user flow, change map, sequence, lanes, state, ER. |
 
@@ -156,7 +156,7 @@ file re-opens its gate and every gate after it.
 
 | Rule | How |
 |---|---|
-| **Ask before publishing** | A plain `git push` of a feature branch (not forced, not to `main`/`master`), `gh pr create` and a plain `git commit` (once the commit checks pass) are not refused: the gate answers "ask", so you confirm each one in Claude Code's permission prompt. `( ) ; & | < >` inside quotes (a title like `"feat(ci): x"`) is fine; `$`, backticks and `\` stay refused, as do unbalanced quotes. `SDLC_ALLOW_PUSH=1` (set by you) skips the commit prompt. A `deny` rule in `settings.json` pre-empts the hook's ask. Merges (`gh pr merge`, gh api writes to pulls/merges, `git merge` on `main`/`master`), force pushes, deletes, pushes to the base branch, and anything compound or not confidently classified (wrappers, `-C`, `bash -c`, `$(…)`, chains) stay refused. Ship ends with a local commit, a `pr.md`, and the push and PR commands. Merging plan lanes into the feature branch is still allowed. |
+| **Ask before publishing** | A plain `git push` of a feature branch (not forced, not to `main`/`master`), a plain `gh pr create|new` or `gh release create|new`, and a plain `git commit` (once the commit checks pass) are not refused: the gate answers "ask", so you confirm each one in Claude Code's permission prompt. `( ) ; & | < >` inside quotes (a title like `"feat(ci): x"`) is fine; `$`, backticks and `\` stay refused, as do unbalanced quotes. `SDLC_ALLOW_PUSH=1` (set by you) skips the commit prompt. A `deny` rule in `settings.json` pre-empts the hook's ask. Merges (`gh pr merge`, gh api writes to pulls/merges, `git merge` on `main`/`master`), changes to releases (`gh release delete|delete-asset|edit|upload`, gh api writes to releases), force pushes, deletes, pushes to the base branch, and any push or PR or release creation that is compound or not confidently classified (wrappers, `-C`, `bash -c`, `$(…)`, chains) stay refused. A non-plain commit that passes the commit checks is not refused: it runs without the prompt. `gh release list|view|download` and `gh api` reads (no write method or field flag) stay allowed; on PR, merge and release paths a field flag counts as a write, even with an explicit GET. Ship ends with a local commit, a `pr.md`, and the push and PR commands. Merging plan lanes into the feature branch is still allowed. |
 | **Every plan approved first** | **Lite and full:** code changes outside `docs/sdlc/` are blocked until you approve `plan.md`, whether made with Edit, Write, MultiEdit or NotebookEdit, or through shell writes (`>`, `tee`, `sed -i`, `cp`, `mv`, `rm`, `touch`, `patch`, `git apply`). **Quick:** a 2–4 line plan in chat needs your explicit yes; the skill requires this, since there are no files for a hook to check. Re-plans and review fix lists need approval too. |
 | **Discussion, with evidence** | Spec and plan start with a discussion round: the evidence found, the approach and its alternative, and questions for you. `approve` refuses when a required section is empty, when `## Evidence` cites nothing that was actually read or run (`path:line` or a `` `command` ``), when `## Open questions` isn't `None`, or when `--note` doesn't carry your words. |
 | **Approvals can't be forged** | Only `sdlc.py approve` writes `state.json`; the hook blocks edits to it. Approvals are tied to each file's sha256. Re-approving an edited spec or plan clears the build and review approvals after it, and dropping from full to lite needs `--note` with your words and re-opens the plan. |
@@ -167,7 +167,7 @@ file re-opens its gate and every gate after it.
 | Switch | Effect |
 |---|---|
 | `SDLC_GATES=off` | Disables every gate. |
-| `SDLC_ALLOW_PUSH=1` | Lets every push and PR through without the prompt, including the ones that are otherwise refused. Claude can't set it inline, but **you** can: `! SDLC_ALLOW_PUSH=1 git push …`. Setting it before the session starts lets Claude push too. |
+| `SDLC_ALLOW_PUSH=1` | Lets every push, PR and release command through without the prompt, including the ones that are otherwise refused. Claude can't set it inline, but **you** can: `! SDLC_ALLOW_PUSH=1 git push …`. Setting it before the session starts lets Claude push too. |
 | `SDLC_AUTOROUTE=off` | Disables the router. |
 | `SDLC_LEAN=off` | Disables the output-token watchdog. |
 | `SDLC_NO_GH=1` | Skips the merged-PR lookup. |
@@ -218,13 +218,17 @@ undo local controls. Enforcement works in layers, strongest first:
    uncommitted. `sdlc.py abandon --note` drops a feature on your say-so.
 
 **What the hooks can't check:**
-- other `gh` commands that publish, such as `gh release create`: the gate
-  doesn't match them;
+- other commands that publish, such as `gh repo`, `gh gist`, `gh workflow`,
+  `gh api graphql` mutations or `npm publish`: the gate doesn't match them;
 - whether an approval was really typed by you (the skills require your
   words in `--note`);
-- `gh pr create` hidden inside `bash -c` or `$(…)` without one of the patterns
-  (native deny rules also miss those forms, as tested). If the branch
-  isn't pushed yet, `gh` has to push, which the git hook refuses.
+- a `gh` PR or release command spelled so that no pattern matches, for
+  example through a script, an alias or a variable. For a PR whose branch
+  isn't pushed yet, `gh` has to push, which the git hook refuses;
+- quoted verbs or flags (`gh release "delete"`, `gh api "-X" DELETE …`);
+- bundled short flags (`gh api -iXDELETE …`);
+- a `gh api` write with a quoted `;`, `&` or `|` in a command that also uses
+  `$(…)`.
 
 ## Install
 

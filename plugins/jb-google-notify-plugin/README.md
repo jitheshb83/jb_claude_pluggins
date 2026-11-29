@@ -75,20 +75,23 @@ sequenceDiagram
     actor U as You
     participant A as report-notifier
     participant S as MCP server
-    participant G as Gmail
+    participant G as Google
     U->>A: "email me that the report is ready"
     A->>U: confirm address, if ambiguous
     A->>S: gmail.send_message
     alt no grant in policy.yaml
         S-->>A: denied (audited)
         A-->>U: point to connect-google-account
-    else granted
-        S->>G: send, refreshing the token if due
+    else account not connected
+        S-->>A: error, nothing sent to Google (audited)
+        A-->>U: check the address, point to connect-google-account
+    else granted and connected
+        S->>G: refresh the token if due, then send
         alt consent revoked or send scope missing
             G-->>S: error
             S-->>A: error (audited)
             A-->>U: point to connect-google-account
-        else account not connected, or other error
+        else other error
             S-->>A: error (audited)
             A-->>U: report the error
         else sent

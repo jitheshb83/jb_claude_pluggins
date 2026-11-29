@@ -1,0 +1,80 @@
+{
+  "title": "Follow-ups: email defaults, gate gh release, doc and eval fixes",
+  "slug": "follow-ups-email-defaults-gate-gh-release-doc-an",
+  "track": "full",
+  "branch": "feature/follow-ups-email-defaults-gate-gh-release-doc-an",
+  "base": "main",
+  "created": "2026-11-29T19:13:23+01:00",
+  "approvals": {
+    "spec": {
+      "at": "2026-11-29T19:16:04+01:00",
+      "note": "approved in plan mode (ExitPlanMode)",
+      "sha256": "d82fd4a7d30b07792370cb6c4e26fce0a7e1d467a0e99d2b686cdbd7e0ffccfe"
+    },
+    "plan": {
+      "at": "2026-11-29T19:27:18+01:00",
+      "note": "yes approve it",
+      "sha256": "2520b093ef4ea1c5313d68c6f6f314592adcb7d3fc17693659755e03d1999fcd"
+    },
+    "build": {
+      "at": "2026-11-29T20:16:23+01:00",
+      "note": "",
+      "evidence": "review fix 00b72e1: sdlc unittest 138 OK; finance unittest 8 OK"
+    },
+    "review": {
+      "at": "2026-11-29T20:17:14+01:00",
+      "note": "6 fixed, 6 deferred, 1 accepted by the user",
+      "sha256": "13b89849229917d8e7d3d140287f44d382fd58db5699ff301c14514cb5658c63"
+    },
+    "ship": {
+      "at": "2026-11-29T20:17:16+01:00",
+      "note": ""
+    }
+  },
+  "history": [
+    {
+      "at": "2026-11-29T19:13:23+01:00",
+      "event": "created"
+    },
+    {
+      "at": "2026-11-29T19:16:04+01:00",
+      "event": "approved spec"
+    },
+    {
+      "at": "2026-11-29T19:18:01+01:00",
+      "event": "approved plan"
+    },
+    {
+      "at": "2026-11-29T19:27:18+01:00",
+      "event": "approved plan"
+    },
+    {
+      "at": "2026-11-29T19:44:26+01:00",
+      "event": "approved build"
+    },
+    {
+      "at": "2026-11-29T19:50:15+01:00",
+      "event": "reopened build: review fixes"
+    },
+    {
+      "at": "2026-11-29T20:08:06+01:00",
+      "event": "approved build"
+    },
+    {
+      "at": "2026-11-29T20:12:42+01:00",
+      "event": "reopened build: review fixes round 2: R1"
+    },
+    {
+      "at": "2026-11-29T20:16:23+01:00",
+      "event": "approved build"
+    },
+    {
+      "at": "2026-11-29T20:17:14+01:00",
+      "event": "approved review"
+    },
+    {
+      "at": "2026-11-29T20:17:16+01:00",
+      "event": "approved ship"
+    }
+  ]
+}

@@ -19,10 +19,32 @@ finishes, it also emails a short status notification via
 
 `run_monthly.sh` resolves its own plugin root at runtime, so it works
 wherever this plugin was actually installed — no path editing needed there.
-Two things in this section *do* need editing for your own setup:
-`FROM_ACCOUNT`/`TO_ADDRESS` near the top of `run_monthly.sh`, and the
+Two things in this section *do* need setting up for your own machine:
+the notification addresses (see "Notification addresses" below), and the
 `__PLUGIN_ROOT__`/`__HOME__` placeholders in the plist (see "Install"
 below).
+
+### Notification addresses
+
+`run_monthly.sh` takes `FROM_ACCOUNT` (the connected Google account that
+sends) and `TO_ADDRESS` (the recipient) from the environment, else from
+`~/.jb_gateway_mcp/finance-report.env`:
+
+```bash
+mkdir -p ~/.jb_gateway_mcp
+(umask 077 && cat > ~/.jb_gateway_mcp/finance-report.env <<'EOF'
+FROM_ACCOUNT=sender@example.com
+TO_ADDRESS=recipient@example.com
+EOF
+)
+chmod 600 ~/.jb_gateway_mcp/finance-report.env
+```
+
+The file is read, never executed: only lines starting `FROM_ACCOUNT=` or
+`TO_ADDRESS=` count, optionally quoted, and the last one wins. If either
+value is missing, the report still runs, the email is skipped with an
+`email skipped` line in the log, and the job exits with the report's exit
+code.
 
 ### Email notifications
 
@@ -30,8 +52,8 @@ below).
 direct-adapter-call pattern `generate_report.py` uses for bank data — not
 through the MCP protocol, so it works standalone). Takes `--from-account`
 and `--to-address` explicitly (both required — there's no baked-in
-default); `run_monthly.sh` passes these from its own `FROM_ACCOUNT`/
-`TO_ADDRESS` variables, which you should edit for your own accounts.
+default); `run_monthly.sh` passes the `FROM_ACCOUNT`/`TO_ADDRESS`
+described above.
 Requires the `gmail.send` OAuth scope on the stored Google token (onboarded
 via the `jb-google-notify-plugin`'s `connect-google-account` skill), which
 is **not** part of `onboard-google`'s default read-only scope set — if you

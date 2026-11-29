@@ -656,7 +656,7 @@ class TestGitHooks(Repo):
                      ["sh", "-c", "timeout_free=1 git push -q origin HEAD"]):
             r = run(self.repo, *args, env=env)
             self.assertNotEqual(r.returncode, 0, args)
-            self.assertIn("never pushes", r.stderr, args)
+            self.assertIn("push not confirmed", r.stderr, args)
         self.assertEqual(run(self.repo, "git", "push", "-q", "origin", "HEAD",
                              env=claude_env(SDLC_ALLOW_PUSH="1")).returncode, 0)
         user_env = {k: v for k, v in env.items() if k != "CLAUDECODE"}
@@ -707,6 +707,63 @@ class TestGitHooks(Repo):
         run(self.repo, "git", "add", "c.py", env=env)
         self.assertEqual(run(self.repo, "git", "commit", "-qm", "ticket 2", env=env).returncode, 0)
         self.assertTrue((self.repo / ".ran-custom").exists())
+
+
+class TestLinkedWorktreeHooks(Repo):
+    """Git hands a linked worktree's hooks GIT_DIR, unlike the main checkout's."""
+
+    def lane(self, approve):
+        cli(self.repo, "new", "Earlier")
+        d = self.feature_dir()
+        (d / "plan.md").write_text(GOOD_PLAN_NODIAG)
+        cli(self.repo, "approve", "plan", "--note", "user: yes")
+        cli(self.repo, "approve", "build", "--evidence", "ok")
+        (d / "review.md").write_text("# Review\n\n## Verdict: PASS\n")
+        cli(self.repo, "approve", "review")
+        (d / "pr.md").write_text("Earlier.\n")
+        cli(self.repo, "approve", "ship")
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-qm", "docs: earlier")
+        sh(self.repo, "git", "checkout", "-q", "main")
+        sh(self.repo, "git", "merge", "-q", "--ff-only", "feature/earlier")
+        sh(self.repo, "git", "push", "-q", "origin", "main")
+        cli(self.repo, "new", "Current")
+        if approve:
+            (self.feature_dir() / "plan.md").write_text(GOOD_PLAN_NODIAG)
+            cli(self.repo, "approve", "plan", "--note", "user: yes")
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-qm", "docs: current")
+        rel = self.status()["dir"]
+        wt = Path(self.tmp.name).resolve() / "wt"
+        sh(self.repo, "git", "worktree", "add", "-q", "-b", "lane-a", str(wt))
+        (wt / "a.py").write_text("a = 1\n")
+        sh(wt, "git", "add", "a.py")
+        return wt, wt / rel / "state.json"
+
+    def commit(self, wt):
+        return run(wt, "git", "commit", "-qm", "code", env=claude_env())
+
+    def test_approved_code_commits(self):
+        wt, _ = self.lane(approve=True)
+        r = self.commit(wt)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_unapproved_code_is_refused_by_name(self):
+        wt, _ = self.lane(approve=False)
+        r = self.commit(wt)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("'Current' has no approved plan", r.stderr)
+
+    def test_tampered_state_is_refused(self):
+        wt, state = self.lane(approve=True)
+        state.write_text(state.read_text().replace('"Current"', '"Forged"'))
+        r = self.commit(wt)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("unreadable", r.stderr)
+        sh(wt, "git", "add", str(state))
+        r = self.commit(wt)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("edited outside sdlc.py", r.stderr)
 
 
 class TestSessionInstaller(Repo):
@@ -1066,7 +1123,7 @@ class TestAskBeforePublish(Repo):
         self.commit()
         r = self.push()
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("never pushes", r.stderr)
+        self.assertIn("push not confirmed", r.stderr)
 
     def test_prepush_refuses_without_a_token(self):
         self.assertNotEqual(self.push().returncode, 0)
@@ -1121,6 +1178,116 @@ class TestAskBeforePublish(Repo):
                     "gh pr create --title \"it's\" ; id", "gh pr create <<< x", "gh pr create <(id)",
                     "gh pr create --title \"a\"'\"' ; id '\"'"):
             self.assertEqual(gate(self.repo, "Bash", {"command": cmd}).returncode, 2, cmd)
+
+    def assert_all(self, cmds, expected, env=None):
+        for cmd in cmds:
+            with self.subTest(cmd=cmd):
+                r = gate(self.repo, "Bash", {"command": cmd}, env=env)
+                got = "ask" if self.decision(r) == "ask" else {0: "allow", 2: "refuse"}.get(r.returncode)
+                self.assertEqual(got, expected, r.stderr)
+
+    def test_plain_gh_publish_commands_ask(self):
+        self.assert_all(("gh pr new --fill", "gh release create v1.0.0 --notes-file n.md",
+                         "gh release new v1.0.0", 'gh release create v1 --title "feat(x); y"'), "ask")
+        self.assertFalse(self.token.exists())
+
+    def test_wrapped_gh_publish_commands_are_refused(self):
+        forms = ("gh {}; id", "cd . && gh {}", "timeout 30 gh {}", 'sh -c "gh {}"', 'echo "$(gh {})"',
+                 "gh {} | cat", "/usr/local/bin/gh {}", "gh -R o/r {}")
+        self.assert_all([f.format(v) for f in forms for v in ("pr new", "release create v1", "release new v1")],
+                        "refuse")
+        self.assert_all(("gh pr -R o/r create", "gh release --repo=o/r create v1"), "refuse")
+
+    def test_release_changes_are_refused(self):
+        self.assert_all(("gh release delete v1", "gh release delete-asset v1 a.zip",
+                         "gh release edit v1 --draft=false", "gh release upload v1 a.zip",
+                         "gh release -R o/r delete v1", "gh -R o/r release delete v1",
+                         "cd . && gh release upload v1 a.zip", 'bash -c "gh release delete v1"',
+                         "gh pr -R o/r merge 1"), "refuse")
+
+    def test_release_api_writes_are_refused(self):
+        self.assert_all(("gh api repos/o/r/releases -f tag_name=v1", "gh api -X DELETE repos/o/r/releases/1",
+                         "gh api --method=PATCH repos/o/r/releases/1 -F draft=false",
+                         "gh api -XDELETE repos/o/r/releases/assets/2",
+                         "gh api repos/o/r/releases --input body.json",
+                         "gh api repos/o/r/releases/1 -ftag_name=v2",
+                         'gh api -X DELETE "repos/o/r/releases/1"',
+                         "gh api '/repos/o/r/releases?a=1&b=2' -f tag_name=v1",
+                         'gh api "https://uploads.github.com/repos/o/r/releases/1/assets" --input a.zip',
+                         "gh api -X GET repos/o/r/releases -X POST"), "refuse")
+
+    def test_api_writes_with_a_quoted_method_are_refused(self):
+        self.assert_all(('gh api -X "DELETE" repos/o/r/releases/1', "gh api repos/o/r/releases/1 --method 'PATCH'",
+                         'gh api --method="PUT" repos/o/r/pulls/1/merge', 'gh api -X"delete" repos/o/r/releases/1',
+                         'echo "$(date)"; gh api -X "DELETE" repos/o/r/releases/1',
+                         'bash -c "gh api -X \\"DELETE\\" repos/o/r/releases/1"'), "refuse")
+        self.assert_all(('grep -rn \'gh api -X "DELETE" repos/o/r/releases/1\' .',
+                         'gh api -X "DELETE" repos/o/r/issues/comments/1'), "allow")
+
+    def test_release_reads_are_allowed(self):
+        self.assert_all(("gh release list", "gh release view v1", "gh release download v1 -p '*.zip'",
+                         "gh release list && gh release view v1", "gh api repos/o/r/releases",
+                         "gh api repos/o/r/releases/latest --jq .tag_name",
+                         'gh api "repos/o/r/releases?per_page=1&page=2"',
+                         "gh api -X GET repos/o/r/releases",
+                         "gh api repos/o/r/issues -f body=x",
+                         'gh api repos/o/r/issues -f body="see /releases"',
+                         "grep -rn 'gh release delete' .",
+                         "git log --grep \"gh api -X DELETE 'repos/o/r/releases/1'\""), "allow")
+
+    def test_api_field_flags_are_refused_even_with_an_explicit_get(self):
+        self.assert_all(("gh api -X GET repos/o/r/releases -f per_page=5",
+                         'gh api -X "GET" repos/o/r/releases -f per_page=5',
+                         "gh api repos/o/r/pulls --method=GET -F per_page=5",
+                         'gh api repos/o/r/pulls -f title=x -f body="use -X GET"',
+                         "gh api repos/o/r/releases -f tag_name=v1 # -X GET",
+                         'bash -c "gh api repos/o/r/releases -f body=\'-X GET\'"'), "refuse")
+
+    def test_release_must_be_ghs_own_subcommand(self):
+        self.assert_all(("gh search issues release upload", "gh issue list --search release edit",
+                         'echo "$(date)"; gh issue list --search release delete', "gh help release create"),
+                        "allow")
+        self.assert_all(("gh --repo=o/r release delete v1", "gh -Ro/r release -R o/r edit v1",
+                         'bash -c "gh -R \\"o/r\\" release delete v1"', 'sh -c \'"gh" release delete v1\'',
+                         'gh -R "$(cat my repo)" release delete v1', "gh --repo `cat my repo` release delete v1"),
+                        "refuse")
+
+    def test_continued_gh_changes_are_refused(self):
+        self.assert_all(("gh release delete \\\n  v1", "gh release \\\ndelete v1", "gh \\\n  release upload v1 a.zip",
+                         "gh rel\\\nease edit v1", "cd . && gh release \\\n  delete v1",
+                         'bash -c "gh release \\\n delete v1"', "bash -c 'gh release \\\n delete v1'",
+                         "bash \\\n <<EOF\ngh release delete v1\nEOF", "bash <<EOF\ngh release \\\ndelete v1\nEOF",
+                         "gh release \\\n delete v1 # don't", "gh pr \\\n merge 1",
+                         "gh api \\\n  repos/o/r/releases \\\n  -f tag_name=v1",
+                         "gh api -X DELETE \\\n  repos/o/r/releases/1",
+                         "gh api repos/o/r/pulls/1/merge \\\n  --method PUT",
+                         "gh api --method \\\n 'PATCH' repos/o/r/releases/1",
+                         "gh api repos/o/r/pulls \\\n  -f title=x"), "refuse")
+
+    def test_joining_lines_never_loosens_a_refusal(self):
+        self.assert_all(("gh pr create \\\n --fill", "gh release create v1 \\\n --notes x",
+                         "git push \\\n origin HEAD", "git \\\n push", "git commit --no-\\\nverify -m x",
+                         "echo a\\\\\ngh release delete v1",
+                         "git config core.hooksPath /dev/null #\\\necho --get",
+                         "cat <<'EOF' > f\ntext \\\nEOF\ngh release delete v1\ncat <<'X'\nEOF"), "refuse")
+        self.assertFalse(self.token.exists())
+        sh(self.repo, "git", "checkout", "-q", "main")
+        self.assert_all(("git \\\n commit -m x", "git commit -m x; git \\\n -C . status"), "refuse")
+
+    def test_an_unbalanced_joined_variant_keeps_quoted_flags_visible(self):
+        self.assert_all(('git commit "--no-verify" -m x <<EOF\ndon\'t \\\nEOF',
+                         'cat > f <<EOF\ndon\'t \\\nEOF\ngit commit "--no-verify" -m x'), "refuse")
+
+    def test_continued_reads_and_data_are_allowed(self):
+        self.assert_all(("gh release \\\n list", "gh api repos/o/r/releases \\\n  --jq .tag_name",
+                         "cat <<'EOF' > f\ngh release \\\ndelete v1\nEOF",
+                         "grep -rn 'gh release \\\n delete' ."), "allow")
+
+    def test_allow_push_env_lifts_gh_refusals(self):
+        self.assert_all(("gh release delete v1", "gh release upload v1 a.zip", "cd . && gh release create v1",
+                         "cd . && gh pr new", "gh api -X DELETE repos/o/r/releases/1"),
+                        "allow", env={**ENV, "SDLC_ALLOW_PUSH": "1"})
+        self.assert_all(("SDLC_ALLOW_PUSH=1 gh release delete v1",), "refuse")
 
     def test_plain_commit_asks(self):
         self.approve_plan()

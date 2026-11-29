@@ -107,7 +107,8 @@ def build_failure_body(label: str, detail: str, log_path: str | None) -> str:
         "If this is a bank consent expiry (90-day Enable Banking consent),\n"
         "re-run (from anywhere, jb_gateway_mcp installed standalone):\n"
         "  onboard-bank --institution dnb\n"
-        "  onboard-bank --institution nordea"
+        "  onboard-bank --institution nordea\n"
+        "  onboard-bank --institution revolut"
     )
 
 

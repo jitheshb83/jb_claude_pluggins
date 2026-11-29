@@ -1,6 +1,6 @@
 [project]
 name = "jb-google-notify-plugin"
-version = "0.1.0"
+version = "0.1.2"
 description = "Skill scripts for jb-google-notify-plugin — depends on jb_gateway_mcp as a library."
 requires-python = ">=3.13"
 dependencies = [

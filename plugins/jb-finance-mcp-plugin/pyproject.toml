@@ -1,6 +1,6 @@
 [project]
 name = "jb-finance-mcp-plugin"
-version = "0.1.0"
+version = "0.3.2"
 description = "Skill scripts for jb-finance-mcp-plugin — depends on jb_gateway_mcp as a library."
 requires-python = ">=3.13"
 dependencies = [

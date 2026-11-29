@@ -1,5 +1,5 @@
 {
-  "description": "jb-sdlc-plugin: session git hooks (no push, no unapproved commits); route development prompts; flag output-token waste and unapproved code changes; gate commits, pushes and code edits.",
+  "description": "jb-sdlc-plugin: session git hooks (no unconfirmed push, no unapproved commits); route development prompts; flag output-token waste and unapproved code changes; gate commits, publish commands and code edits.",
   "hooks": {
     "SessionStart": [
       {

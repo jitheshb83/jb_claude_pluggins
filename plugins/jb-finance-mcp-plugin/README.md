@@ -85,8 +85,8 @@ flowchart TD
     P -- no --> S["Totals, signals, forecast"]:::core
     S --> X["Add balance and loan details<br/>live calls when cache expired"]:::external
     X --> O[("summary JSON + HTML report")]:::local
-    O -. "monthly run only" .-> E["Status email with headline figures"]:::external
-    T -. "monthly run failed" .-> FE["Failure email with reason, log path"]:::external
+    O -. "monthly run, addresses set" .-> E["Status email with headline figures"]:::external
+    T -. "monthly run failed, addresses set" .-> FE["Failure email with reason, log path"]:::external
     classDef actor fill:#FFE4E6,stroke:#E11D48,color:#881337,stroke-width:2px
     classDef core fill:#DBEAFE,stroke:#2563EB,color:#1E3A8A
     classDef gate fill:#FEF3C7,stroke:#D97706,color:#78350F,stroke-width:2px
@@ -125,7 +125,8 @@ For the report's loan details (optional), you also need a stored Google
 credential with the `drive.readonly` scope for the account that can read the
 Loan Tracker sheet (run `jb-google-notify-plugin`'s
 `connect-google-account` skill). The first run also needs
-`--loan-sheet-account` and `--loan-sheet-id`; both are cached afterwards.
+`--loan-sheet-account` and `--loan-sheet-id`; both are cached after a
+successful fetch.
 Re-consenting replaces the stored scopes, so include every scope you already
 use (such as `gmail.send` for the status email).
 
@@ -156,5 +157,8 @@ from this plugin's root directory (wherever it ends up installed/cloned).
 - Bank tools are read-only by design — see jb_gateway_mcp's own README/
   DESIGN.md for the full security model.
 - The monthly `launchd` automation and its email notification are optional
-  and require manual setup per machine — see `skills/finance-report/SKILL.md`
-  "Automating it monthly."
+  and require manual setup per machine — see
+  `skills/finance-report/references/automation.md`. The addresses come from
+  `FROM_ACCOUNT`/`TO_ADDRESS` in the environment or
+  `~/.jb_gateway_mcp/finance-report.env`; without both, the report runs and
+  the email is skipped.
