@@ -1216,6 +1216,15 @@ class TestAskBeforePublish(Repo):
                          'gh api "https://uploads.github.com/repos/o/r/releases/1/assets" --input a.zip',
                          "gh api -X GET repos/o/r/releases -X POST"), "refuse")
 
+    def test_api_writes_with_a_quoted_method_are_refused(self):
+        self.assert_all(('gh api -X "DELETE" repos/o/r/releases/1', "gh api repos/o/r/releases/1 --method 'PATCH'",
+                         'gh api --method="PUT" repos/o/r/pulls/1/merge', 'gh api -X"delete" repos/o/r/releases/1',
+                         'echo "$(date)"; gh api -X "DELETE" repos/o/r/releases/1',
+                         'bash -c "gh api -X \\"DELETE\\" repos/o/r/releases/1"'), "refuse")
+        self.assert_all(('gh api -X "GET" repos/o/r/releases -f per_page=5',
+                         'grep -rn \'gh api -X "DELETE" repos/o/r/releases/1\' .',
+                         'gh api -X "DELETE" repos/o/r/issues/comments/1'), "allow")
+
     def test_release_reads_are_allowed(self):
         self.assert_all(("gh release list", "gh release view v1", "gh release download v1 -p '*.zip'",
                          "gh release list && gh release view v1", "gh api repos/o/r/releases",

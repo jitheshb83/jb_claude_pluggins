@@ -60,8 +60,9 @@ GH_API_WRITE = re.compile(
     # fields turn a request into a POST unless GET is explicit
     r"|(?![^;&|\n]*(?:-X|--method)[\s=]*GET\b)(?=[^;&|\n]*\s(?:-f|--field\b|--raw-field\b|--input\b)))",
     re.I)
-# A quoted endpoint is still the request's target, so it is unquoted before masking.
+# A quoted endpoint or method (also \"..\" in `bash -c`) still counts, so both are unquoted before masking.
 API_PATH = re.compile(r"(?<=\s)([\"'])((?:/?repos/|https://)[^\"'\s]*)\1")
+API_METHOD = re.compile(r"((?:-X|--method)[\s=]*)\\?([\"'])([A-Za-z]+)\\?\2")
 # Flag forms: matched on the raw text, since their values are often quoted.
 
 HOOK_FLAGS = re.compile(
@@ -183,8 +184,9 @@ def gate_bash(command: str, cwd: Path) -> None:
                   "HEAD` so the user can confirm it, or hand them the command "
                   "(`! SDLC_ALLOW_PUSH=1 git push ...` in Claude Code, or their own terminal).")
         found_gh = GH_PR.search(scan) or GH_RELEASE.search(scan)
-        api_scan = text if scan is text else mask_quotes(
-            API_PATH.sub(lambda m: re.sub(r"[;&|]", "x", m[2]), text))
+        api_text = API_METHOD.sub(r"\1\3", text)
+        api_scan = api_text if scan is text else mask_quotes(
+            API_PATH.sub(lambda m: re.sub(r"[;&|]", "x", m[2]), api_text))
         if found_gh or GH_API_WRITE.search(api_scan):
             what = f"{found_gh[1]} {found_gh[2]}" if found_gh else "api"
             block(f"`gh {what}` refused — only a plain `gh pr create|new` or `gh release create|new` "
