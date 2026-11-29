@@ -10,6 +10,20 @@
       "at": "2026-11-29T19:02:18+01:00",
       "note": "approved in plan mode (ExitPlanMode); user's words on the preview: 'approve'",
       "sha256": "ae764d583e6b154399d823363df70e8f703079396a11737964c099ac40f5b30e"
+    },
+    "build": {
+      "at": "2026-11-29T19:07:31+01:00",
+      "note": "",
+      "evidence": "review fixes: unittest 122 OK; both README blocks render; plugin validate passed; old wording grep none"
+    },
+    "review": {
+      "at": "2026-11-29T19:08:07+01:00",
+      "note": "5 fixed, finding 7 partly; 6, 7-10 deferred",
+      "sha256": "b4c00d64c88b18eb381641c5f1761054a1a073663cd3d41ebfd98103cffbb59d"
+    },
+    "ship": {
+      "at": "2026-11-29T19:08:08+01:00",
+      "note": ""
     }
   },
   "history": [
@@ -28,6 +42,18 @@
     {
       "at": "2026-11-29T19:06:03+01:00",
       "event": "reopened build: review fixes"
+    },
+    {
+      "at": "2026-11-29T19:07:31+01:00",
+      "event": "approved build"
+    },
+    {
+      "at": "2026-11-29T19:08:07+01:00",
+      "event": "approved review"
+    },
+    {
+      "at": "2026-11-29T19:08:08+01:00",
+      "event": "approved ship"
     }
   ]
 }
