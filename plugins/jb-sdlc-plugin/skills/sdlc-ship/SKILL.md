@@ -1,14 +1,17 @@
 ---
 name: sdlc-ship
-description: SDLC phase 5. Prepares a reviewed feature for the user to publish, covering the fresh-branch check, version bump, a final local commit including the docs/sdlc artifacts, and a pr.md PR description. It hands over the exact push and PR commands and never pushes, opens a PR or merges itself. Use when the active SDLC feature is in the ship phase, or the user asks to ship, wrap up or prepare the PR.
+description: SDLC phase 5. Prepares a reviewed feature for publishing, covering the fresh-branch check, version bump, a final local commit including the docs/sdlc artifacts, and a pr.md PR description. It offers to run the push and PR commands, only with the user's confirmation each time, and never merges. Use when the active SDLC feature is in the ship phase, or the user asks to ship, wrap up or prepare the PR.
 effort: low
 ---
 
-# Phase 5: Ship (a local hand-off, never a publish)
+# Phase 5: Ship (publish only on confirmation)
 
-The SDLC never runs `git push`, `gh pr create` or `gh pr merge`, and never
-merges into the base branch. The hook blocks all of these. Publishing is
-the user's step.
+The SDLC never pushes or opens a PR without the user's confirmation, every
+time: a plain feature-branch `git push` or `gh pr create` goes to the
+permission prompt (step 6). It never runs `gh pr merge`, never merges into the
+base branch and never pushes to it. The hook enforces this for `git push`,
+`gh pr create`, `gh pr merge` and `gh api` PR writes, not for other commands
+such as `gh release create`.
 
 ## Steps
 
