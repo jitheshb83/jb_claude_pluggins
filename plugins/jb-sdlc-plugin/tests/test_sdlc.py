@@ -1274,6 +1274,10 @@ class TestAskBeforePublish(Repo):
         sh(self.repo, "git", "checkout", "-q", "main")
         self.assert_all(("git \\\n commit -m x", "git commit -m x; git \\\n -C . status"), "refuse")
 
+    def test_an_unbalanced_joined_variant_keeps_quoted_flags_visible(self):
+        self.assert_all(('git commit "--no-verify" -m x <<EOF\ndon\'t \\\nEOF',
+                         'cat > f <<EOF\ndon\'t \\\nEOF\ngit commit "--no-verify" -m x'), "refuse")
+
     def test_continued_reads_and_data_are_allowed(self):
         self.assert_all(("gh release \\\n list", "gh api repos/o/r/releases \\\n  --jq .tag_name",
                          "cat <<'EOF' > f\ngh release \\\ndelete v1\nEOF",

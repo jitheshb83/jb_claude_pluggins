@@ -166,11 +166,12 @@ def gate_bash(command: str, cwd: Path) -> None:
     # Quoted text is data (grep patterns, -m messages) unless the command runs text.
     runs = RUNS_TEXT.search(text)
     scan = text if runs else "\n;\n".join(map(mask_quotes, parts))
-    found = {m.group(1) for m in GIT_SUB.finditer(scan)}
-    try:  # exact shell words: a quoted "--no-verify" is still a flag, a -m message isn't
-        words = shlex.split(text)
-    except ValueError:
-        words = text.split()
+    found, words = {m.group(1) for m in GIT_SUB.finditer(scan)}, []
+    for part in parts:  # split one by one: unbalanced quotes in one variant mustn't loosen another
+        try:  # exact shell words: a quoted "--no-verify" is still a flag, a -m message isn't
+            words += shlex.split(part)
+        except ValueError:
+            words += part.split()
     no_verify = any(w.startswith("--no-v") and "--no-verify".startswith(w.split("=")[0]) for w in words)
     if HOOK_OFF.search(scan) or HOOK_FLAGS.search(text) or no_verify:
         block("refused: this would switch the SDLC git hooks or gates off (--no-verify, "
@@ -193,7 +194,6 @@ def gate_bash(command: str, cwd: Path) -> None:
                   f"(no `;`/`&&`/`$(...)`) reaches the permission prompt; the SDLC never merges PRs or "
                   f"changes existing releases. Run a create plain, or hand the user the command (and any "
                   f"body or notes file).")
-
     root = sdlc.repo_root(cwd)
     if root and CLEANS_UNTRACKED.search(scan):
         untracked = sdlc.git(root, "ls-files", "--others", "--exclude-standard", "--", str(sdlc.SDLC_DIR))
