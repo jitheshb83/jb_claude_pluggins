@@ -33,11 +33,11 @@ SDLC_DIR = Path("docs") / "sdlc"
 # --------------------------------------------------------------------- git
 
 
-def git(cwd: Path | str, *args: str, timeout: float = 5) -> str | None:
+def git(cwd: Path | str, *args: str, timeout: float = 5, env: dict | None = None) -> str | None:
     try:
         out = subprocess.run(
             ["git", "-C", str(cwd), *args],
-            capture_output=True, text=True, timeout=timeout,
+            capture_output=True, text=True, timeout=timeout, env=env,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -50,7 +50,10 @@ def repo_root(path: Path | str) -> Path | None:
         p = p.parent
     if p.is_file():
         p = p.parent
-    top = git(p, "rev-parse", "--show-toplevel")
+    # A linked worktree's hooks inherit GIT_DIR, under which git calls any -C directory the top level.
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE")}
+    # The inherited form still covers a work tree that has no .git of its own.
+    top = git(p, "rev-parse", "--show-toplevel", env=env) or git(p, "rev-parse", "--show-toplevel")
     return Path(top) if top else None
 
 

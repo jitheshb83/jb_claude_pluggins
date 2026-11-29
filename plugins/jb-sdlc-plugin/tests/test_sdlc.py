@@ -709,6 +709,63 @@ class TestGitHooks(Repo):
         self.assertTrue((self.repo / ".ran-custom").exists())
 
 
+class TestLinkedWorktreeHooks(Repo):
+    """Git hands a linked worktree's hooks GIT_DIR, unlike the main checkout's."""
+
+    def lane(self, approve):
+        cli(self.repo, "new", "Earlier")
+        d = self.feature_dir()
+        (d / "plan.md").write_text(GOOD_PLAN_NODIAG)
+        cli(self.repo, "approve", "plan", "--note", "user: yes")
+        cli(self.repo, "approve", "build", "--evidence", "ok")
+        (d / "review.md").write_text("# Review\n\n## Verdict: PASS\n")
+        cli(self.repo, "approve", "review")
+        (d / "pr.md").write_text("Earlier.\n")
+        cli(self.repo, "approve", "ship")
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-qm", "docs: earlier")
+        sh(self.repo, "git", "checkout", "-q", "main")
+        sh(self.repo, "git", "merge", "-q", "--ff-only", "feature/earlier")
+        sh(self.repo, "git", "push", "-q", "origin", "main")
+        cli(self.repo, "new", "Current")
+        if approve:
+            (self.feature_dir() / "plan.md").write_text(GOOD_PLAN_NODIAG)
+            cli(self.repo, "approve", "plan", "--note", "user: yes")
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-qm", "docs: current")
+        rel = self.status()["dir"]
+        wt = Path(self.tmp.name).resolve() / "wt"
+        sh(self.repo, "git", "worktree", "add", "-q", "-b", "lane-a", str(wt))
+        (wt / "a.py").write_text("a = 1\n")
+        sh(wt, "git", "add", "a.py")
+        return wt, wt / rel / "state.json"
+
+    def commit(self, wt):
+        return run(wt, "git", "commit", "-qm", "code", env=claude_env())
+
+    def test_approved_code_commits(self):
+        wt, _ = self.lane(approve=True)
+        r = self.commit(wt)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_unapproved_code_is_refused_by_name(self):
+        wt, _ = self.lane(approve=False)
+        r = self.commit(wt)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("'Current' has no approved plan", r.stderr)
+
+    def test_tampered_state_is_refused(self):
+        wt, state = self.lane(approve=True)
+        state.write_text(state.read_text().replace('"Current"', '"Forged"'))
+        r = self.commit(wt)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("unreadable", r.stderr)
+        sh(wt, "git", "add", str(state))
+        r = self.commit(wt)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("edited outside sdlc.py", r.stderr)
+
+
 class TestSessionInstaller(Repo):
     def test_env_file_routes_git_through_plugin_hooks(self):
         envf = Path(self.tmp.name) / "env.sh"
