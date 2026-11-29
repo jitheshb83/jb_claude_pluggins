@@ -3,7 +3,7 @@
 Unlike bank institutions (a fixed, enumerable list in onboard_bank.py),
 Google accounts are arbitrary emails with no registry in this codebase, so
 there's nothing to auto-discover — pass every account you care about via
---account (repeatable), or rely on the default below.
+--account (repeatable).
 
 Reports, per account: not connected / valid (refreshing the access token
 via the stored refresh token if it's near expiry — this IS what every
@@ -18,7 +18,6 @@ this plugin's own dependency on the jb_gateway_mcp library (see
 pyproject.toml) for the direct credential-store imports below.
 
 Run from this plugin's root directory (two levels above this file):
-    uv run python skills/connect-google-account/scripts/check_google_status.py
     uv run python skills/connect-google-account/scripts/check_google_status.py \\
         --account someone@example.com --account another@example.com
 """
@@ -46,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         dest="accounts",
         default=None,
-        help="Google account email to check (repeatable). Required if no default is configured.",
+        help="Google account email to check (repeatable, at least one required).",
     )
     args = parser.parse_args(argv)
     accounts = args.accounts or _DEFAULT_ACCOUNTS
@@ -80,6 +79,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if any_needs_reconsent:
         print("\nAt least one account needs re-consent — see NEEDS RE-CONSENT lines above.")
+        print(
+            "Re-consent replaces the stored scopes: add --scopes with every scope you "
+            "still need (such as gmail.send), or only read-only access is granted."
+        )
         print(
             "This requires a real browser login; nothing can automate it away "
             "(Google's design, not this project's)."

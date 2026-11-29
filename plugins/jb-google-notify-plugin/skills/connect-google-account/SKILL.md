@@ -63,8 +63,10 @@ a first step before assuming something's broken.
 
 If it says revoked/needs reconsent, **Steps 3–5 below are the fix** —
 same command as a first-time connect, for the same `--account`. It
-overwrites the stored token; no `policy.yaml` change is needed unless the
-scopes are also changing.
+overwrites the stored token and its scopes, so pass `--scopes` with every
+scope still needed (such as `gmail.send`); without it only the read-only
+defaults are granted. No `policy.yaml` change is needed unless the scopes
+are also changing.
 
 ## No fallback to other tools
 
@@ -198,6 +200,10 @@ adds write scopes (`gmail.send_message`, `calendar.create_event`) — those
 let the agent send mail / create events on the user's behalf.
 
 ## Step 5 — verify against the real account
+
+The gateway reads `policy.yaml` only at startup. After editing it, restart
+the MCP server (reconnect it from `/mcp`, or restart the client) before
+testing.
 
 Prefer a direct MCP tool call against the connected account over editing
 the shared smoke-test script. If the client already has this server
