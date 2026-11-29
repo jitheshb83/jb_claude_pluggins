@@ -8,9 +8,9 @@ after generate_report.py has already run and either succeeded or failed.
 Sends via the Gmail adapter directly (jb_gateway_mcp.adapters.google_gmail),
 the same direct-call pattern generate_report.py uses for the bank adapter —
 not through the MCP protocol, so this runs standalone with no client
-session. Requires gmail.send_message already granted to the relevant caller
-in policy.yaml (see the jb-google-notify-plugin's connect-google-account
-skill) — this script reuses that same authorization, not a new grant.
+session, so policy.yaml is not consulted. Requires the gmail.send OAuth scope
+on the stored Google credential (see the jb-google-notify-plugin's
+connect-google-account skill).
 
 Deliberately a SHORT status email (headline numbers on success, the
 failure reason + remediation hint on failure) — not the full report or any

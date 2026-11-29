@@ -1,0 +1,25 @@
+{
+  "title": "Finance plugin README architecture diagrams",
+  "slug": "finance-plugin-readme-architecture-diagrams",
+  "track": "lite",
+  "branch": "feature/finance-plugin-readme-architecture-diagrams",
+  "base": "main",
+  "created": "2026-11-29T18:09:55+01:00",
+  "approvals": {
+    "plan": {
+      "at": "2026-11-29T18:12:24+01:00",
+      "note": "approve it",
+      "sha256": "d9e8145eb9364cb11dc7d9fb154c7fe7a0948b8caee23b60b5d4d470b1051b6a"
+    }
+  },
+  "history": [
+    {
+      "at": "2026-11-29T18:09:55+01:00",
+      "event": "created"
+    },
+    {
+      "at": "2026-11-29T18:12:24+01:00",
+      "event": "approved plan"
+    }
+  ]
+}
