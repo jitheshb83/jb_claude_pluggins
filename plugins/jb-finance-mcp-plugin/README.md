@@ -29,10 +29,11 @@ locally — see below.
 
 ## How it works
 
-Two paths reach your data. Chat questions go through the MCP server, where
-`policy.yaml` decides what is allowed. The skill scripts import
+Two paths reach your data. Direct `bank.*` tool calls go through the MCP
+server, where `policy.yaml` decides what is allowed. The skill scripts import
 `jb_gateway_mcp` as a library and use your stored credentials directly, so
-**`policy.yaml` does not apply to them**.
+**`policy.yaml` does not apply to them**, including when a chat question leads
+Claude to run one.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"fontFamily": "ui-sans-serif, system-ui", "fontSize": "14px", "lineColor": "#64748B", "primaryColor": "#F8FAFC", "primaryBorderColor": "#CBD5E1", "secondaryColor": "#F8FAFC", "tertiaryColor": "#F8FAFC", "edgeLabelBackground": "#F1F5F9"}}}%%
@@ -41,7 +42,7 @@ flowchart TD
     subgraph PL["jb-finance-mcp-plugin"]
         AG["finance-analyst<br/>agent"]:::core
         SK["finance-report<br/>skill + scripts"]:::core
-        CB["connect-bank-account<br/>skill"]:::core
+        CB["connect-bank-account<br/>skill + status script"]:::core
     end
     subgraph GW["jb_gateway_mcp (installed separately)"]
         SRV["MCP server<br/>checks policy.yaml"]:::gate
@@ -55,6 +56,7 @@ flowchart TD
     U --> AG & SK & CB
     AG -- "full report" --> SK
     CB -- "you run it" --> OB
+    CB -- "status check,<br/>no policy check" --> LIB
     AG -- "bank.* tools" --> SRV
     SRV --> LIB
     SK -- "direct import,<br/>no policy check" --> LIB
@@ -78,11 +80,13 @@ flowchart TD
     T(["You, or launchd on the 1st"]):::actor --> C{"Month cached?"}:::gate
     C -- no --> F["Fetch from Enable Banking"]:::external --> M
     C -- yes --> M["Merge months, recategorize"]:::core
-    M --> D["Split card bill using statement PDFs"]:::core
-    D --> S["Totals, signals, forecast"]:::core
-    S --> X["Add balance and loan details"]:::core
+    M --> P{"Statement PDFs?"}:::gate
+    P -- yes --> D["Split card bill into purchases"]:::core --> S
+    P -- no --> S["Totals, signals, forecast"]:::core
+    S --> X["Add balance and loan details<br/>live calls when cache expired"]:::external
     X --> O[("summary JSON + HTML report")]:::local
     O -. "monthly run only" .-> E["Status email with headline figures"]:::external
+    T -. "monthly run failed" .-> FE["Failure email with reason, log path"]:::external
     classDef actor fill:#FFE4E6,stroke:#E11D48,color:#881337,stroke-width:2px
     classDef core fill:#DBEAFE,stroke:#2563EB,color:#1E3A8A
     classDef gate fill:#FEF3C7,stroke:#D97706,color:#78350F,stroke-width:2px
@@ -120,7 +124,10 @@ flowchart TD
 For the report's loan details (optional), you also need a stored Google
 credential with the `drive.readonly` scope for the account that can read the
 Loan Tracker sheet (run `jb-google-notify-plugin`'s
-`connect-google-account` skill).
+`connect-google-account` skill). The first run also needs
+`--loan-sheet-account` and `--loan-sheet-id`; both are cached afterwards.
+Re-consenting replaces the stored scopes, so include every scope you already
+use (such as `gmail.send` for the status email).
 
 Steps 1–3 are shared with `jb-google-notify-plugin` — both plugins declare
 the identical `jb-gateway-mcp` server command, so if you've already set
