@@ -73,8 +73,8 @@ These rules hold for every track, quick included:
    requires `--note` with the user's words.
 5. **Publishing is the user's call.** The SDLC commits locally and never
    pushes or opens a PR on its own: a plain feature-branch `git push` or
-   `gh pr create` goes through the permission prompt, which the user confirms.
-   It never merges a PR or pushes to or merges into the base branch. The hook enforces this.
+   `gh pr create` or `gh release create` goes through the permission prompt, which the user confirms.
+   It never merges a PR, changes an existing release, or pushes to or merges into the base branch. The hooks enforce this.
 
 ## 4. Cost rules (all phases)
 

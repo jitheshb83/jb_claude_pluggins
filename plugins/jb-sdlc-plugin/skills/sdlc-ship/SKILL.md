@@ -8,10 +8,12 @@ effort: low
 
 The SDLC never pushes or opens a PR without the user's confirmation, every
 time: a plain feature-branch `git push` or `gh pr create` goes to the
-permission prompt (step 6). It never runs `gh pr merge`, never merges into the
-base branch and never pushes to it. The hook enforces this for `git push`,
-`gh pr create`, `gh pr merge` and `gh api` PR writes, not for other commands
-such as `gh release create`.
+permission prompt (step 6), as does `gh release create`. It never runs
+`gh pr merge`, never merges into the base branch and never pushes to it. The
+hooks enforce this for `git push`, local merges into the base branch
+(refused), `gh pr create|new|merge`, `gh release` creation and changes, and
+`gh api` writes to PRs, merges and releases, not for other publishing commands
+such as `gh repo` or `gh gist`.
 
 ## Steps
 
