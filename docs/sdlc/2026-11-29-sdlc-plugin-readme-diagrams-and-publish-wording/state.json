@@ -1,0 +1,25 @@
+{
+  "title": "SDLC plugin README diagrams and publish wording",
+  "slug": "sdlc-plugin-readme-diagrams-and-publish-wording",
+  "track": "lite",
+  "branch": "feature/sdlc-plugin-readme-diagrams-and-publish-wording",
+  "base": "main",
+  "created": "2026-11-29T19:01:00+01:00",
+  "approvals": {
+    "plan": {
+      "at": "2026-11-29T19:02:18+01:00",
+      "note": "approved in plan mode (ExitPlanMode); user's words on the preview: 'approve'",
+      "sha256": "ae764d583e6b154399d823363df70e8f703079396a11737964c099ac40f5b30e"
+    }
+  },
+  "history": [
+    {
+      "at": "2026-11-29T19:01:00+01:00",
+      "event": "created"
+    },
+    {
+      "at": "2026-11-29T19:02:18+01:00",
+      "event": "approved plan"
+    }
+  ]
+}

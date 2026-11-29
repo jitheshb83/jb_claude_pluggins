@@ -16,7 +16,7 @@ The workflow has five gated phases, one skill each. This skill decides the
 | plan | `sdlc-plan` | session model at `effort: high`; `sdlc-scout` on Haiku | `plan.md` | **User** approves |
 | build | `sdlc-build` | `sdlc-builder` on **Sonnet**, isolated context | code, tests, commits | Tests green, evidence recorded |
 | review | `sdlc-review` | `sdlc-reviewer` on Sonnet at `effort: high`, plus `code-review` on the full track | `review.md` | `Verdict: PASS` |
-| ship | `sdlc-ship` | session model at `effort: low` | local commit + `pr.md` | **User** pushes and opens the PR; never the SDLC |
+| ship | `sdlc-ship` | session model at `effort: low` | local commit + `pr.md` | **User** confirms each push and PR; the SDLC never merges |
 
 ## 1. Size the task first: this is the biggest cost lever
 

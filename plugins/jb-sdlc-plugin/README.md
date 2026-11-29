@@ -4,24 +4,50 @@ A lean, gated, cost-aware AI SDLC for Claude Code that works in any git repo.
 Unlike the other plugins in this marketplace, it doesn't depend on
 `jb_gateway_mcp`.
 
+## How it works
+
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontFamily": "ui-sans-serif, system-ui", "lineColor": "#64748B"}}}%%
-flowchart LR
-    P(["implement X / fix bug / take task"]):::actor --> R["router hook"]:::changed
-    R --> Z{"size it"}:::risk
-    Z -- quick --> Q["chat plan, your yes"]:::external
-    Z -- lite --> PL["plan + ACs"]:::new
-    Z -- full --> SP["spec"]:::new --> PL
-    PL -- "you approve" --> B["build on Sonnet<br/>parallel lanes"]:::new
-    B -- "tests green" --> RV["review<br/>Verdict: PASS"]:::test
-    RV --> SH["ship: local commit"]:::new
-    SH -- "you confirm push + PR" --> U(["you"]):::actor
-    classDef new fill:#DCFCE7,stroke:#16A34A,color:#14532D,stroke-width:2px
-    classDef changed fill:#DBEAFE,stroke:#2563EB,color:#1E3A8A,stroke-width:2px
-    classDef external fill:#F3F4F6,stroke:#6B7280,color:#111827,stroke-dasharray:4 3
-    classDef risk fill:#FEF3C7,stroke:#D97706,color:#78350F,stroke-width:2px
-    classDef test fill:#F3E8FF,stroke:#9333EA,color:#581C87
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "ui-sans-serif, system-ui", "fontSize": "14px", "lineColor": "#64748B", "edgeLabelBackground": "#F1F5F9"}}}%%
+flowchart TD
+    P(["implement, fix, take a task"]):::actor --> Z{"sdlc skill:<br/>size it"}:::gate
+    Z -- quick --> Q["2-4 line plan in chat"]:::core
+    Z -- lite --> PL["plan + acceptance criteria"]:::core
+    Z -- full --> SP["spec"]:::core
+    SP -- "you approve" --> PL
+    Q -- "you approve" --> QD["change, test,<br/>local commit"]:::local
+    PL -- "you approve" --> B["build, test-first<br/>sdlc-builder"]:::core
+    B -- "evidence recorded" --> RV{"review<br/>sdlc-reviewer"}:::gate
+    RV -- "FAIL: you approve fixes" --> B
+    RV -- "Verdict: PASS" --> SH["ship: version, pr.md,<br/>local commit"]:::local
+    SH -- "you confirm each prompt" --> PUB(["push + PR"]):::actor
+
     classDef actor fill:#FFE4E6,stroke:#E11D48,color:#881337,stroke-width:2px
+    classDef core fill:#DBEAFE,stroke:#2563EB,color:#1E3A8A
+    classDef gate fill:#FEF3C7,stroke:#D97706,color:#78350F,stroke-width:2px
+    classDef local fill:#DCFCE7,stroke:#16A34A,color:#14532D
+```
+
+### What the hooks stop
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "ui-sans-serif, system-ui", "fontSize": "14px", "lineColor": "#64748B", "edgeLabelBackground": "#F1F5F9"}}}%%
+flowchart TD
+    C(["Claude runs Bash or edits a file"]):::actor --> G{"gate.py<br/>before the call"}:::gate
+    G -- "code edit before approval,<br/>force push, merge, hooks off" --> X["Refused"]:::stop
+    G -- "plain commit, feature push,<br/>gh pr create" --> A{"You confirm?"}:::gate
+    A -- no --> N["Not run"]:::stop
+    A -- yes --> RUN["Call runs"]:::core
+    G -- otherwise --> RUN
+    RUN -- "git commands" --> H{"session git hooks"}:::gate
+    H -- "stale or base branch,<br/>unapproved code,<br/>unconfirmed push" --> X
+    H -- pass --> OK["Done"]:::local
+    RUN -- "after any Bash call" --> DR["drift.py reports code changed<br/>before plan approval"]:::core
+
+    classDef actor fill:#FFE4E6,stroke:#E11D48,color:#881337,stroke-width:2px
+    classDef core fill:#DBEAFE,stroke:#2563EB,color:#1E3A8A
+    classDef gate fill:#FEF3C7,stroke:#D97706,color:#78350F,stroke-width:2px
+    classDef local fill:#DCFCE7,stroke:#16A34A,color:#14532D
+    classDef stop fill:#FEE2E2,stroke:#DC2626,color:#7F1D1D,stroke-width:2px
 ```
 
 ## Components
@@ -33,7 +59,7 @@ flowchart LR
 | `sdlc-plan` skill | session, **`high`** | Writes the plan: files, steps, AC→test map, verification commands. |
 | `sdlc-build` skill | thin coordinator | Delegates to `sdlc-builder`, handles BLOCKED decisions with you, spot-checks the result and records evidence. |
 | `sdlc-review` skill | thin coordinator | Runs `sdlc-reviewer` on every track, plus `code-review` (high) on the full track and `security-review` when relevant. |
-| `sdlc-ship` skill | session, `low` | Branch check, version bump, `pr.md`, a final **local** commit, and the push and PR commands for you to run. |
+| `sdlc-ship` skill | session, `low` | Branch check, version bump, `pr.md`, a final **local** commit, then the push and PR commands, which Claude runs only if you confirm each one. |
 | `sdlc-scout` agent | **haiku**, `low`, 30 turns, no CLAUDE.md | Read-only code locator, used instead of the built-in Explore (which runs on Opus). |
 | `sdlc-builder` agent | **sonnet**, `medium` (`high` on full track), 120 turns | Test-first implementation in an isolated context. |
 | `sdlc-reviewer` agent | **sonnet**, `high`, 40 turns | Fresh-context review against the ACs and plan, tests and private-data leaks. |
@@ -42,7 +68,7 @@ flowchart LR
 | `hooks/session.py` | SessionStart | Routes this session's git through `githooks/` (via `CLAUDE_ENV_FILE`; no repo or global config changes). |
 | `githooks/` | git hooks | `pre-push` refuses any push from a Claude session unless the gate just asked you and you confirmed (a one-shot, 60-second token bound to the branch and commit). `pre-commit` runs the fresh-branch check and refuses code commits before plan approval. `pre-merge-commit` refuses merges into the base, and `reference-transaction` refuses moving `main`/`master` anywhere except to `origin/<base>`, so `git pull` still works. All of them hand off to the repo's own hooks. |
 | `hooks/drift.py` | PostToolUse (Bash) | Checks results, not command text: reports code files changed since the feature started while the plan is unapproved. |
-| `hooks/gate.py` | PreToolUse | Thin early warning, about 200 lines of patterns rather than a shell parser. Edit/Write to code before plan approval and to `state.json` are refused. In Bash it refuses `git push`, `gh pr create/merge`, `gh api` writes to PRs, switching the hooks off (`--no-verify`, `core.hooksPath`, `CLAUDECODE`/`SDLC_*`/`GIT_CONFIG_*`), and `git commit` on a stale branch or before approval. |
+| `hooks/gate.py` | PreToolUse | Thin early warning: patterns rather than a shell parser. Edit/Write to code before plan approval and to `state.json` are refused. In Bash a plain `git commit`, feature-branch `git push` or `gh pr create` asks you to confirm; it refuses other forms of publishing, `gh pr merge`, `gh api` writes to PRs, switching the hooks off (`--no-verify`, `core.hooksPath`, `CLAUDECODE`/`SDLC_*`/`GIT_CONFIG_*`), and `git commit` on a stale branch or before approval. |
 | `scripts/sdlc.py` | stdlib CLI | `new`, `track`, `status`, `approve`, `reopen`, `revert-drift`, `abandon`, `check-diagrams`, `check-branch`. |
 | `references/diagrams.md` | — | Mermaid house style (muted, semantic palette that works in light and dark themes) and templates: user flow, change map, sequence, lanes, state, ER. |
 
@@ -201,6 +227,7 @@ undo local controls. Enforcement works in layers, strongest first:
 ## Install
 
 ```
+/plugin marketplace add jitheshb83/jb_claude_pluggins
 /plugin install jb-sdlc-plugin@jb-claude-plugins
 /reload-plugins
 ```
