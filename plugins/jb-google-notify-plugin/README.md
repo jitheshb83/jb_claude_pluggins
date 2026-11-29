@@ -28,7 +28,8 @@ installing it must connect their own Google account locally — see below.
 
 Sending through the agent goes via the MCP server, which checks `policy.yaml`
 and writes an audit entry. The status script, and the finance plugin's monthly
-email, import `jb_gateway_mcp` directly, so **neither check applies to them**.
+email and loan-sheet read, import `jb_gateway_mcp` directly, so **neither check
+applies to them**.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"fontFamily": "ui-sans-serif, system-ui", "fontSize": "14px", "lineColor": "#64748B", "primaryColor": "#F8FAFC", "primaryBorderColor": "#CBD5E1", "secondaryColor": "#F8FAFC", "tertiaryColor": "#F8FAFC", "edgeLabelBackground": "#F1F5F9"}}}%%
@@ -51,6 +52,7 @@ flowchart TD
     U --> AG & SK
     AG -- "gmail.send_message" --> SRV --> LIB
     SK -- "browser consent" --> OB --> KC
+    OB -- "consent, tokens" --> GO
     SK -- "adds grants" --> POL
     POL -. "read at server start" .-> SRV
     SK --> ST -- "direct import" --> LIB
@@ -86,6 +88,9 @@ sequenceDiagram
             G-->>S: error
             S-->>A: error (audited)
             A-->>U: point to connect-google-account
+        else account not connected, or other error
+            S-->>A: error (audited)
+            A-->>U: report the error
         else sent
             G-->>S: message id
             S-->>A: success (audited)
@@ -121,15 +126,16 @@ sequenceDiagram
 4. **Connect a Google account** — run this plugin's `connect-google-account`
    skill (or ask Claude: "connect my Google account for notifications").
 
+Steps 1–3 are shared with `jb-finance-mcp-plugin` — both plugins declare
+the identical `jb-gateway-mcp` server command, so if you've already set
+these up for one, you're done for both; just add the `gmail.*` grants here.
+
 A `policy.yaml` grant matches a caller and a tool only. It limits neither
 which connected account is used nor who the recipient is.
 
 Reconnecting an account replaces its stored scopes, so pass every scope you
-still need (including `gmail.send`) each time.
-
-Steps 1–3 are shared with `jb-finance-mcp-plugin` — both plugins declare
-the identical `jb-gateway-mcp` server command, so if you've already set
-these up for one, you're done for both; just add the `gmail.*` grants here.
+still need each time, as full URLs
+(for example `https://www.googleapis.com/auth/gmail.send`).
 
 ## Install this plugin
 
@@ -156,5 +162,7 @@ status email directly (via `jb_gateway_mcp.adapters.google_gmail`, not
 through this plugin's agent — it runs unattended, with no live Claude
 session). It requires the same Google account, connected here, with
 `gmail.send` granted. The finance report's loan details also read a Google
-Sheet with this stored credential (`drive.readonly`). The two plugins stay independently installable; this
-is a shared-account dependency, not a code dependency.
+Sheet with a credential stored the same way (`drive.readonly`), for the
+account given by `--loan-sheet-account`, which can differ from the sender.
+The two plugins stay independently installable; this is a shared-credential
+dependency, not a code dependency.

@@ -64,7 +64,7 @@ a first step before assuming something's broken.
 If it says revoked/needs reconsent, **Steps 3–5 below are the fix** —
 same command as a first-time connect, for the same `--account`. It
 overwrites the stored token and its scopes, so pass `--scopes` with every
-scope still needed (such as `gmail.send`); without it only the read-only
+scope still needed, as full URLs (see Step 3); without it only the read-only
 defaults are granted. No `policy.yaml` change is needed unless the scopes
 are also changing.
 

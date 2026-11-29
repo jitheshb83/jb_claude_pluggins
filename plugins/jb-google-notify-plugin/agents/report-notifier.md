@@ -15,6 +15,7 @@ You send short notification/report emails via **jb_gateway_mcp**'s `gmail.send_m
 
 ## Before sending
 
+- You can only send. The caller must give you the sender `account`, any figures and the report path; if one is missing, ask for it and never make it up.
 - Confirm the destination address and a one-line description of what's being sent if either is ambiguous — don't guess an email address.
 - `gmail.send_message` requires the `gmail.send` scope to be both granted in `policy.yaml` for the caller and present on the onboarded Google account's token (not part of the default read-only scope set) — if it fails with a permission/denial error, say so and point at the `connect-google-account` skill rather than retrying blindly.
 
@@ -22,3 +23,5 @@ You send short notification/report emails via **jb_gateway_mcp**'s `gmail.send_m
 
 - "no grant for caller X on tool Y" — `policy.yaml` is missing the `gmail.send_message` grant; tell the user, don't work around it.
 - `NeedsReconsentError` — the Google refresh token needs re-consent; point at `connect-google-account`.
+- No credential stored for the account — check the address, then point at `connect-google-account`.
+- Any other error — report it as is; don't retry blindly.

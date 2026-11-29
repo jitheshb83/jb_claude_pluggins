@@ -30,11 +30,6 @@ import sys
 from jb_gateway_mcp.credentials import CredentialNotFoundError, CredentialStore
 from jb_gateway_mcp.token_lifecycle import NeedsReconsentError, TokenRefreshError
 
-# No default account is baked in here (unlike the private original this was
-# adapted from) — pass --account explicitly, since a published plugin has no
-# way to know which Google account you've onboarded.
-_DEFAULT_ACCOUNTS: list[str] = []
-
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
@@ -48,9 +43,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Google account email to check (repeatable, at least one required).",
     )
     args = parser.parse_args(argv)
-    accounts = args.accounts or _DEFAULT_ACCOUNTS
+    accounts = args.accounts
     if not accounts:
-        parser.error("pass at least one --account (no default account configured)")
+        parser.error("pass at least one --account")
 
     store = CredentialStore()
     any_needs_reconsent = False
@@ -81,7 +76,8 @@ def main(argv: list[str] | None = None) -> int:
         print("\nAt least one account needs re-consent — see NEEDS RE-CONSENT lines above.")
         print(
             "Re-consent replaces the stored scopes: add --scopes with every scope you "
-            "still need (such as gmail.send), or only read-only access is granted."
+            "still need as full URLs (e.g. https://www.googleapis.com/auth/gmail.send), "
+            "or only read-only access is granted."
         )
         print(
             "This requires a real browser login; nothing can automate it away "
