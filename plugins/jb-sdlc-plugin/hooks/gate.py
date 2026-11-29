@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """PreToolUse gate for jb-sdlc-plugin — the thin, early-warning layer.
 
-Enforcement lives where the command's spelling doesn't matter (see README,
-"Threat model"): the session's git hooks (push, commit, base-branch moves),
-drift detection after every Bash call, and state-integrity checks. This gate
-only adds what those can't see before a tool runs:
+Enforcement lives where the command's spelling doesn't matter (see README, "Threat model"): the
+session's git hooks (push, commit, base-branch moves), drift detection after every Bash call, and
+state-integrity checks. This gate only adds what those can't see before a tool runs:
 
 Edit/Write/MultiEdit/NotebookEdit
   docs/sdlc/*/state.json        -> always refused; only sdlc.py writes approvals
@@ -14,8 +13,8 @@ Bash (pattern checks, not a shell parser)
                                 -> "ask": the user confirms in the permission prompt; a push
                                    also writes a 60s one-shot token the pre-push hook checks
   gh pr merge, gh release delete|delete-asset|edit|upload, gh api writes to
-  pulls/merges/releases, forced/base-branch/delete pushes, anything compound or not
-  confidently classified
+  pulls/merges/releases (a field flag counts as a write, even with GET),
+  forced/base-branch/delete pushes, anything compound or not confidently classified
                                 -> refused (SDLC_ALLOW_PUSH=1, set by the user, lifts)
   switching the git hooks off   -> refused: --no-verify, core.hooksPath, GIT_CONFIG_*,
                                    CLAUDECODE/SDLC_* assignments, env -i/-u
@@ -47,25 +46,23 @@ HEREDOC = re.compile(r"(?<![<])<<(?!<)-?\s*(['\"]?)([A-Za-z_][\w.-]*)\1")
 # Text that runs other text: quoted payloads here are code, not data.
 RUNS_TEXT = re.compile(r"(?:^|[\s;&|(`])(?:\S*/)?(?:bash|sh|zsh|dash|ksh)\s+-\w*c|\beval\b|\$\(|`"
                        r"|\|\s*(?:\S*/)?(?:bash|sh|zsh|dash|ksh|xargs|source)\b|(?:^|\s)(?:bash|sh|zsh)\s*<<")
+CONTINUATION = re.compile(r"(?<!\\)((?:\\\\)*)\\\n")  # backslash-newline, not an escaped backslash
 GIT = r"(?<![\w.-])[\"']?(?:\S*/)?git[\"']?"
 GIT_OPTS = r"(?:\s+(?:-C|-c|--git-dir|--work-tree)\s+\S+|\s+-{1,2}[\w-]+(?:=\S+)?)*"
 GIT_SUB = re.compile(GIT + GIT_OPTS + r"\s+(push|commit)(?![\w-])")
 GH = r"(?<![\w.-])(?:\S*/)?gh\b[^;&|\n]*?\b"
-GH_REPO = r"(?:\s+(?:-R|--repo)[\s=]*[^\s;&|]+)*"
+GH_REPO = (r"(?:\s+(?:-R|--repo)[\s=]*(?:[^\s;&|]|\$\([^)\s]*\s[^)\n]*\)"  # or a quoted value with spaces
+           r"|\"[^\"\s]*\s[^\"\n]*\"|'[^'\s]*\s[^'\n]*'|`[^`\s]*\s[^`\n]*`)+)*")
 GH_PR = re.compile(GH + r"(pr)" + GH_REPO + r"\s+(create|new|merge)(?![\w-])")
-GH_RELEASE = re.compile(GH + r"(release)" + GH_REPO + r"\s+(create|new|delete-asset|delete|edit|upload)(?![\w-])")
+GH_RELEASE = re.compile(r"(?<![\w.-])(?:\S*/)?gh[\"']?" + GH_REPO + r"\s+(release)" + GH_REPO  # gh's own subcommand
+                        + r"\s+(create|new|delete-asset|delete|edit|upload)(?![\w-])")
 GH_API_WRITE = re.compile(
     r"(?<![\w.-])(?:\S*/)?gh\b(?=[^;&|\n]*\bapi\b)(?=[^;&|\n]*/(?:pulls|merges|releases)\b)"
-    r"(?:(?=[^;&|\n]*(?:-X|--method)[\s=]*(?:POST|PUT|PATCH|DELETE)\b)"
-    # fields turn a request into a POST unless GET is explicit
-    r"|(?![^;&|\n]*(?:-X|--method)[\s=]*GET\b)(?=[^;&|\n]*\s(?:-f|--field\b|--raw-field\b|--input\b)))",
-    re.I)
+    r"(?=[^;&|\n]*(?:(?:-X|--method)[\s=]*(?:POST|PUT|PATCH|DELETE)\b|\s(?:-f|--field\b|--raw-field\b|--input\b)))", re.I)
 # A quoted endpoint or method (also \"..\" in `bash -c`) still counts, so both are unquoted before masking.
 API_PATH = re.compile(r"(?<=\s)([\"'])((?:/?repos/|https://)[^\"'\s]*)\1")
 API_METHOD = re.compile(r"((?:-X|--method)[\s=]*)\\?([\"'])([A-Za-z]+)\\?\2")
-# Flag forms: matched on the raw text, since their values are often quoted.
-
-HOOK_FLAGS = re.compile(
+HOOK_FLAGS = re.compile(  # flag forms: matched on the raw text, since their values are often quoted
     r"\s-c\s*[\"']?core\.hookspath"
     r"|\bconfig\b(?![^;&|\n]*--get)[^;&|\n]*\bcore\.hookspath|--config-env", re.I)
 # Environment changes: matched on quote-masked text, so quoted mentions stay data.
@@ -162,11 +159,14 @@ def approval_block(root: Path, feat: dict, what: str) -> str | None:
 
 def gate_bash(command: str, cwd: Path) -> None:
     allow_push = os.environ.get("SDLC_ALLOW_PUSH", "").lower() in ("1", "true", "yes")
-    text = strip_heredocs(command)
+    # Bash joins continued lines. The unjoined text is scanned too, so joining only adds refusals.
+    plain, rejoined = strip_heredocs(command), strip_heredocs(CONTINUATION.sub(r"\1", command))
+    parts = list(dict.fromkeys((plain, CONTINUATION.sub(r"\1", plain), rejoined)))
+    text = "\n;\n".join(parts)
     # Quoted text is data (grep patterns, -m messages) unless the command runs text.
-    scan = text if RUNS_TEXT.search(text) else mask_quotes(text)
+    runs = RUNS_TEXT.search(text)
+    scan = text if runs else "\n;\n".join(map(mask_quotes, parts))
     found = {m.group(1) for m in GIT_SUB.finditer(scan)}
-
     try:  # exact shell words: a quoted "--no-verify" is still a flag, a -m message isn't
         words = shlex.split(text)
     except ValueError:
@@ -184,10 +184,10 @@ def gate_bash(command: str, cwd: Path) -> None:
                   "HEAD` so the user can confirm it, or hand them the command "
                   "(`! SDLC_ALLOW_PUSH=1 git push ...` in Claude Code, or their own terminal).")
         found_gh = GH_PR.search(scan) or GH_RELEASE.search(scan)
-        api_text = API_METHOD.sub(r"\1\3", text)
-        api_scan = api_text if scan is text else mask_quotes(
-            API_PATH.sub(lambda m: re.sub(r"[;&|]", "x", m[2]), api_text))
-        if found_gh or GH_API_WRITE.search(api_scan):
+        api_parts = [API_METHOD.sub(r"\1\3", p) for p in parts]
+        if not runs:
+            api_parts = [mask_quotes(API_PATH.sub(lambda m: re.sub(r"[;&|]", "x", m[2]), p)) for p in api_parts]
+        if found_gh or GH_API_WRITE.search("\n;\n".join(api_parts)):
             what = f"{found_gh[1]} {found_gh[2]}" if found_gh else "api"
             block(f"`gh {what}` refused — only a plain `gh pr create|new` or `gh release create|new` "
                   f"(no `;`/`&&`/`$(...)`) reaches the permission prompt; the SDLC never merges PRs or "
@@ -200,7 +200,7 @@ def gate_bash(command: str, cwd: Path) -> None:
         if untracked:
             block(f"refused: this would delete uncommitted SDLC docs ({untracked.splitlines()[0]}). "
                   f"Commit docs/sdlc first.")
-    if re.search(GIT + r"\s+-C\b", scan):
+    if re.search(GIT + r"\s+-C\b", scan.split("\n;\n")[0]):  # unjoined only: this one loosens
         root = None  # another repo: its own git hooks check the commit
     if root and "commit" in found:
         feat = sdlc.active_feature(root)
