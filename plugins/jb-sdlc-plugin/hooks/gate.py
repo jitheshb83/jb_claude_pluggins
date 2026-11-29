@@ -10,11 +10,12 @@ Edit/Write/MultiEdit/NotebookEdit
   docs/sdlc/*/state.json        -> always refused; only sdlc.py writes approvals
   code outside docs/sdlc        -> refused until the branch's spec+plan are approved
 Bash (pattern checks, not a shell parser)
-  git push (plain, not forced, not to main/master), gh pr create
+  git push (plain, not forced, not to main/master), gh pr create|new, gh release create|new
                                 -> "ask": the user confirms in the permission prompt; a push
                                    also writes a 60s one-shot token the pre-push hook checks
-  gh pr merge, gh api writes to pulls/merges, forced/base-branch/delete pushes, anything
-  compound or not confidently classified
+  gh pr merge, gh release delete|delete-asset|edit|upload, gh api writes to
+  pulls/merges/releases, forced/base-branch/delete pushes, anything compound or not
+  confidently classified
                                 -> refused (SDLC_ALLOW_PUSH=1, set by the user, lifts)
   switching the git hooks off   -> refused: --no-verify, core.hooksPath, GIT_CONFIG_*,
                                    CLAUDECODE/SDLC_* assignments, env -i/-u
@@ -49,11 +50,18 @@ RUNS_TEXT = re.compile(r"(?:^|[\s;&|(`])(?:\S*/)?(?:bash|sh|zsh|dash|ksh)\s+-\w*
 GIT = r"(?<![\w.-])[\"']?(?:\S*/)?git[\"']?"
 GIT_OPTS = r"(?:\s+(?:-C|-c|--git-dir|--work-tree)\s+\S+|\s+-{1,2}[\w-]+(?:=\S+)?)*"
 GIT_SUB = re.compile(GIT + GIT_OPTS + r"\s+(push|commit)(?![\w-])")
-GH_PR = re.compile(r"(?<![\w.-])(?:\S*/)?gh\b[^;&|\n]*?\bpr\s+(create|merge)\b")
+GH = r"(?<![\w.-])(?:\S*/)?gh\b[^;&|\n]*?\b"
+GH_REPO = r"(?:\s+(?:-R|--repo)[\s=]*[^\s;&|]+)*"
+GH_PR = re.compile(GH + r"(pr)" + GH_REPO + r"\s+(create|new|merge)(?![\w-])")
+GH_RELEASE = re.compile(GH + r"(release)" + GH_REPO + r"\s+(create|new|delete-asset|delete|edit|upload)(?![\w-])")
 GH_API_WRITE = re.compile(
-    r"(?<![\w.-])(?:\S*/)?gh\b(?=[^;&|\n]*\bapi\b)(?=[^;&|\n]*/(?:pulls|merges)\b)"
-    r"(?=[^;&|\n]*(?:(?:-X|--method)[\s=]*(?:POST|PUT|PATCH|DELETE)\b|\s(?:-f|-F|--field|--raw-field|--input)\b))",
+    r"(?<![\w.-])(?:\S*/)?gh\b(?=[^;&|\n]*\bapi\b)(?=[^;&|\n]*/(?:pulls|merges|releases)\b)"
+    r"(?:(?=[^;&|\n]*(?:-X|--method)[\s=]*(?:POST|PUT|PATCH|DELETE)\b)"
+    # fields turn a request into a POST unless GET is explicit
+    r"|(?![^;&|\n]*(?:-X|--method)[\s=]*GET\b)(?=[^;&|\n]*\s(?:-f|--field\b|--raw-field\b|--input\b)))",
     re.I)
+# A quoted endpoint is still the request's target, so it is unquoted before masking.
+API_PATH = re.compile(r"(?<=\s)([\"'])((?:/?repos/|https://)[^\"'\s]*)\1")
 # Flag forms: matched on the raw text, since their values are often quoted.
 
 HOOK_FLAGS = re.compile(
@@ -174,11 +182,15 @@ def gate_bash(command: str, cwd: Path) -> None:
                   "the user confirms in the permission prompt (no force, no `;`/`&&`/`$(...)`). Run the plain `git push -u origin "
                   "HEAD` so the user can confirm it, or hand them the command "
                   "(`! SDLC_ALLOW_PUSH=1 git push ...` in Claude Code, or their own terminal).")
-        pr = GH_PR.search(scan)
-        if pr or GH_API_WRITE.search(scan):
-            block(f"`gh {'pr ' + pr.group(1) if pr else 'api'}` refused — only a plain `gh pr create` "
-                  f"(no `;`/`&&`/`$(...)`) reaches the permission prompt; the SDLC never merges PRs. "
-                  f"Run it plain, or hand the user the PR body file and the command.")
+        found_gh = GH_PR.search(scan) or GH_RELEASE.search(scan)
+        api_scan = text if scan is text else mask_quotes(
+            API_PATH.sub(lambda m: re.sub(r"[;&|]", "x", m[2]), text))
+        if found_gh or GH_API_WRITE.search(api_scan):
+            what = f"{found_gh[1]} {found_gh[2]}" if found_gh else "api"
+            block(f"`gh {what}` refused — only a plain `gh pr create|new` or `gh release create|new` "
+                  f"(no `;`/`&&`/`$(...)`) reaches the permission prompt; the SDLC never merges PRs or "
+                  f"changes existing releases. Run a create plain, or hand the user the command (and any "
+                  f"body or notes file).")
 
     root = sdlc.repo_root(cwd)
     if root and CLEANS_UNTRACKED.search(scan):

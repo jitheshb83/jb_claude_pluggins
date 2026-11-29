@@ -1,5 +1,6 @@
-"""Ask-before-publish for hooks/gate.py: a plain feature-branch `git push` or `gh pr create`
-becomes a permission prompt (and a push writes a one-shot token for the pre-push hook).
+"""Ask-before-publish for hooks/gate.py: a plain feature-branch `git push`, `gh pr create|new` or
+`gh release create|new` becomes a permission prompt (and a push writes a one-shot token for the
+pre-push hook).
 Anything not confidently classified returns, so the gate's refusals apply."""
 from __future__ import annotations
 
@@ -51,7 +52,7 @@ def ask_commit(command: str) -> None:
 
 
 def ask_publish(command: str, cwd: Path) -> None:
-    """Ask the user (permission prompt) for a plain push of a feature branch or `gh pr create`.
+    """Ask the user (permission prompt) for a plain feature-branch push, PR or release creation.
     Returns for anything else, so the refusals below apply. Unsure means refuse."""
     if has_shell_meta(command):
         return
@@ -59,8 +60,9 @@ def ask_publish(command: str, cwd: Path) -> None:
         words = shlex.split(command)
     except ValueError:
         return
-    if words[:3] == ["gh", "pr", "create"]:
-        ask("`gh pr create` will open a pull request.")
+    if words[:1] == ["gh"] and words[1:2] in (["pr"], ["release"]) and words[2:3] in (["create"], ["new"]):
+        effect = "open a pull request" if words[1] == "pr" else "create a GitHub release"
+        ask(f"`{' '.join(words[:3])}` will {effect}.")
     if words[:2] != ["git", "push"]:
         return
     root = sdlc.repo_root(cwd)

@@ -1122,6 +1122,60 @@ class TestAskBeforePublish(Repo):
                     "gh pr create --title \"a\"'\"' ; id '\"'"):
             self.assertEqual(gate(self.repo, "Bash", {"command": cmd}).returncode, 2, cmd)
 
+    def assert_all(self, cmds, expected, env=None):
+        for cmd in cmds:
+            with self.subTest(cmd=cmd):
+                r = gate(self.repo, "Bash", {"command": cmd}, env=env)
+                got = "ask" if self.decision(r) == "ask" else {0: "allow", 2: "refuse"}.get(r.returncode)
+                self.assertEqual(got, expected, r.stderr)
+
+    def test_plain_gh_publish_commands_ask(self):
+        self.assert_all(("gh pr new --fill", "gh release create v1.0.0 --notes-file n.md",
+                         "gh release new v1.0.0", 'gh release create v1 --title "feat(x); y"'), "ask")
+        self.assertFalse(self.token.exists())
+
+    def test_wrapped_gh_publish_commands_are_refused(self):
+        forms = ("gh {}; id", "cd . && gh {}", "timeout 30 gh {}", 'sh -c "gh {}"', 'echo "$(gh {})"',
+                 "gh {} | cat", "/usr/local/bin/gh {}", "gh -R o/r {}")
+        self.assert_all([f.format(v) for f in forms for v in ("pr new", "release create v1", "release new v1")],
+                        "refuse")
+        self.assert_all(("gh pr -R o/r create", "gh release --repo=o/r create v1"), "refuse")
+
+    def test_release_changes_are_refused(self):
+        self.assert_all(("gh release delete v1", "gh release delete-asset v1 a.zip",
+                         "gh release edit v1 --draft=false", "gh release upload v1 a.zip",
+                         "gh release -R o/r delete v1", "gh -R o/r release delete v1",
+                         "cd . && gh release upload v1 a.zip", 'bash -c "gh release delete v1"',
+                         "gh pr -R o/r merge 1"), "refuse")
+
+    def test_release_api_writes_are_refused(self):
+        self.assert_all(("gh api repos/o/r/releases -f tag_name=v1", "gh api -X DELETE repos/o/r/releases/1",
+                         "gh api --method=PATCH repos/o/r/releases/1 -F draft=false",
+                         "gh api -XDELETE repos/o/r/releases/assets/2",
+                         "gh api repos/o/r/releases --input body.json",
+                         "gh api repos/o/r/releases/1 -ftag_name=v2",
+                         'gh api -X DELETE "repos/o/r/releases/1"',
+                         "gh api '/repos/o/r/releases?a=1&b=2' -f tag_name=v1",
+                         'gh api "https://uploads.github.com/repos/o/r/releases/1/assets" --input a.zip',
+                         "gh api -X GET repos/o/r/releases -X POST"), "refuse")
+
+    def test_release_reads_are_allowed(self):
+        self.assert_all(("gh release list", "gh release view v1", "gh release download v1 -p '*.zip'",
+                         "gh release list && gh release view v1", "gh api repos/o/r/releases",
+                         "gh api repos/o/r/releases/latest --jq .tag_name",
+                         'gh api "repos/o/r/releases?per_page=1&page=2"',
+                         "gh api -X GET repos/o/r/releases -f per_page=5",
+                         "gh api repos/o/r/issues -f body=x",
+                         'gh api repos/o/r/issues -f body="see /releases"',
+                         "grep -rn 'gh release delete' .",
+                         "git log --grep \"gh api -X DELETE 'repos/o/r/releases/1'\""), "allow")
+
+    def test_allow_push_env_lifts_gh_refusals(self):
+        self.assert_all(("gh release delete v1", "gh release upload v1 a.zip", "cd . && gh release create v1",
+                         "cd . && gh pr new", "gh api -X DELETE repos/o/r/releases/1"),
+                        "allow", env={**ENV, "SDLC_ALLOW_PUSH": "1"})
+        self.assert_all(("SDLC_ALLOW_PUSH=1 gh release delete v1",), "refuse")
+
     def test_plain_commit_asks(self):
         self.approve_plan()
         self.assertEqual(self.decision(self.ask('git commit -m "feat(x): y"')), "ask")
