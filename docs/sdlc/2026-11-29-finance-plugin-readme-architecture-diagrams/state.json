@@ -1,0 +1,59 @@
+{
+  "title": "Finance plugin README architecture diagrams",
+  "slug": "finance-plugin-readme-architecture-diagrams",
+  "track": "lite",
+  "branch": "feature/finance-plugin-readme-architecture-diagrams",
+  "base": "main",
+  "created": "2026-11-29T18:09:55+01:00",
+  "approvals": {
+    "plan": {
+      "at": "2026-11-29T18:12:24+01:00",
+      "note": "approve it",
+      "sha256": "d9e8145eb9364cb11dc7d9fb154c7fe7a0948b8caee23b60b5d4d470b1051b6a"
+    },
+    "build": {
+      "at": "2026-11-29T18:27:33+01:00",
+      "note": "",
+      "evidence": "review fixes ab4a1e1: mermaid-cli 11.4.2 renders both README blocks (exit 0); claude plugin validate: passed"
+    },
+    "review": {
+      "at": "2026-11-29T18:28:05+01:00",
+      "note": "5 fixed, 1 deferred (nit 7), 1 pre-existing follow-up",
+      "sha256": "c88ceeb0f03e6e69eefb626dc867215c61379a3b9491760756d283c4e3f0d8a8"
+    },
+    "ship": {
+      "at": "2026-11-29T18:28:19+01:00",
+      "note": ""
+    }
+  },
+  "history": [
+    {
+      "at": "2026-11-29T18:09:55+01:00",
+      "event": "created"
+    },
+    {
+      "at": "2026-11-29T18:12:24+01:00",
+      "event": "approved plan"
+    },
+    {
+      "at": "2026-11-29T18:12:54+01:00",
+      "event": "approved build"
+    },
+    {
+      "at": "2026-11-29T18:27:16+01:00",
+      "event": "reopened build: review fixes"
+    },
+    {
+      "at": "2026-11-29T18:27:33+01:00",
+      "event": "approved build"
+    },
+    {
+      "at": "2026-11-29T18:28:05+01:00",
+      "event": "approved review"
+    },
+    {
+      "at": "2026-11-29T18:28:19+01:00",
+      "event": "approved ship"
+    }
+  ]
+}
