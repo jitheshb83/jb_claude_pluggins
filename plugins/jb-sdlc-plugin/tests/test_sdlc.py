@@ -656,7 +656,7 @@ class TestGitHooks(Repo):
                      ["sh", "-c", "timeout_free=1 git push -q origin HEAD"]):
             r = run(self.repo, *args, env=env)
             self.assertNotEqual(r.returncode, 0, args)
-            self.assertIn("never pushes", r.stderr, args)
+            self.assertIn("push not confirmed", r.stderr, args)
         self.assertEqual(run(self.repo, "git", "push", "-q", "origin", "HEAD",
                              env=claude_env(SDLC_ALLOW_PUSH="1")).returncode, 0)
         user_env = {k: v for k, v in env.items() if k != "CLAUDECODE"}
@@ -1066,7 +1066,7 @@ class TestAskBeforePublish(Repo):
         self.commit()
         r = self.push()
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("never pushes", r.stderr)
+        self.assertIn("push not confirmed", r.stderr)
 
     def test_prepush_refuses_without_a_token(self):
         self.assertNotEqual(self.push().returncode, 0)

@@ -48,7 +48,8 @@ def enforce(name: str, root: Path, data: bytes = b"") -> None:
         return
     allow_push = os.environ.get("SDLC_ALLOW_PUSH", "").lower() in ("1", "true", "yes")
     if name == "pre-push" and not allow_push and not approved_push(root, data):
-        refuse("the SDLC never pushes. The user pushes from their own terminal, or in Claude Code "
+        refuse("push not confirmed. Run a plain feature-branch `git push` so the user can confirm it in "
+               "the permission prompt, or the user pushes from their own terminal, or in Claude Code "
                "with `! SDLC_ALLOW_PUSH=1 git push ...`.")
     feat = sdlc.active_feature(root)
     bases = sdlc.BASE_BRANCHES | {sdlc.default_base(root)} | ({feat["base"]} if feat and feat.get("base") else set())
