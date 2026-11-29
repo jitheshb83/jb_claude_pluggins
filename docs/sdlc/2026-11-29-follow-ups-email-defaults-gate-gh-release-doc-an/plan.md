@@ -3,7 +3,18 @@
 ## Context
 Implements the approved spec (AC1–AC8) in one PR.
 
+## Amendment (needs your re-approval)
+Both builders were stopped by a bug in the installed 0.1.2 git hook in linked worktrees. This amendment changes how the build runs and adds one fix:
+
+- **AC9 (added):** In a linked worktree, committing code for an approved feature succeeds when the repo holds earlier committed features, and unapproved or tampered cases are still refused.
+- **Build order:** no parallel lanes. In the main checkout on the feature branch, apply lane A's staged diff, commit, finish steps 3–4; then apply lane B's staged diff, commit, finish steps 6–7; then step 9. Remove the two worktrees and their branches afterwards, once their work is committed here. The lanes diagram and "merging lanes" below are superseded by this order.
+- **Step 9:** failing linked-worktree commit test in `tests/test_sdlc.py`, then make the git calls in `scripts/sdlc.py` ignore inherited `GIT_DIR` / `GIT_WORK_TREE` where they resolve another directory. (verify: full suite)
+- **Also within AC4:** refuse `gh api` writes whose method flag value is quoted and has no fields (left open by lane B), with a test.
+- The hooks stay on throughout. The active hook remains the installed 0.1.2 until you update the plugin.
+
 ## Evidence
+- `git commit` in either lane worktree: refused with "unreadable 2026-11-21-…/state.json has no approved plan", although that file matches HEAD.
+- `plugins/jb-sdlc-plugin/scripts/sdlc.py:47-54`: `repo_root()` runs `git -C <dir> rev-parse --show-toplevel`; with `GIT_DIR` set it returns the directory itself (reproduced by the lane B builder).
 - `plugins/jb-finance-mcp-plugin/skills/finance-report/scripts/run_monthly.sh:32-33`: hard-coded defaults; `UV_BIN` is already overridable, so a stub can drive tests.
 - `git grep -nE '@(gmail|jithonline)\.com'`: only those two lines match.
 - `plugins/jb-sdlc-plugin/hooks/gate.py:52-56,175-182`: `GH_PR` and `GH_API_WRITE` drive refusals.
@@ -82,6 +93,7 @@ After merging lanes (main session):
 
 ## Decisions
 - As recorded in the spec; spec approved in plan mode.
+- Worktree hook bug → "Main checkout + fix bug (Recommended)"
 
 ## Open questions
 None

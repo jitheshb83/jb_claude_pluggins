@@ -27,10 +27,16 @@ LOG_DIR="$OUT_DIR/logs"
 CURRENCY="NOK"
 INSTITUTIONS="dnb,nordea,revolut"
 
-# Notification addresses — edit these for your own setup, or set them via
-# environment before invoking this script (e.g. from the launchd plist).
-FROM_ACCOUNT="${FROM_ACCOUNT:-jithesh83@gmail.com}"
-TO_ADDRESS="${TO_ADDRESS:-jithesh@jithonline.com}"
+# Notification addresses: the environment wins, else this local file. It is
+# parsed rather than sourced, so nothing in it ever runs.
+ENV_FILE="$HOME/.jb_gateway_mcp/finance-report.env"
+env_file_value() {
+  [[ -r "$ENV_FILE" ]] || return 0
+  sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1 |
+    sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
+}
+FROM_ACCOUNT="${FROM_ACCOUNT:-$(env_file_value FROM_ACCOUNT)}"
+TO_ADDRESS="${TO_ADDRESS:-$(env_file_value TO_ADDRESS)}"
 
 mkdir -p "$LOG_DIR"
 
@@ -53,7 +59,9 @@ LOG_FILE="$LOG_DIR/${LABEL}-run-$(date +%Y%m%d-%H%M%S).log"
   REPORT_EXIT=$?
   echo "generate_report.py exit: $REPORT_EXIT"
 
-  if [ "$REPORT_EXIT" -eq 0 ]; then
+  if [ -z "$FROM_ACCOUNT" ] || [ -z "$TO_ADDRESS" ]; then
+    echo "email skipped: set FROM_ACCOUNT and TO_ADDRESS in the environment or $ENV_FILE"
+  elif [ "$REPORT_EXIT" -eq 0 ]; then
     # Read the actual path back out of this run's own log rather than
     # reconstructing it from $INSTITUTIONS — generate_report.py names the
     # file after whichever institutions actually succeeded, which can be a
