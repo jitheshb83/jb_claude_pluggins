@@ -1372,11 +1372,54 @@ class TestPushOtherRepo(OtherRepo):
         wt = self.repo.parent / "wt"
         sh(self.repo, "git", "worktree", "add", "-q", "-b", "feature/wt", str(wt))
         self.assertIn(str(wt), self.reason(f"git -C {wt} push -u origin HEAD"))
-        self.assertTrue((self.repo / ".git" / "worktrees" / "wt" / "sdlc-push-ok").exists())
+        token = self.repo / ".git" / "worktrees" / "wt" / "sdlc-push-ok"
+        self.assertTrue(token.exists())
+        self.drift(self.repo)
+        self.assertFalse(token.exists())
 
     def test_dash_c_on_the_session_repo_asks(self):
         self.reason("git -C . push -u origin HEAD", cwd=self.other)
         self.assertTrue(self.token.exists())
+        self.assertFalse((self.other / ".git" / "sdlc-push-elsewhere").exists())
+
+    def drift(self, cwd):
+        subprocess.run([sys.executable, str(DRIFT)], env=ENV, capture_output=True, text=True,
+                       input=json.dumps({"tool_name": "Bash", "cwd": str(cwd)}))
+
+    def test_denied_token_cleared_by_next_command(self):
+        second = self.repo.parent / "second"
+        sh(self.repo.parent, "git", "clone", "-q", str(self.remote), str(second))
+        sh(second, "git", "checkout", "-qb", "feature/y")
+        self.reason(f"git -C {self.other} push -u origin feature/y")
+        self.reason(f"git -C {second} push -u origin feature/y")
+        note = self.repo / ".git" / "sdlc-push-elsewhere"
+        self.assertTrue(note.exists())
+        self.drift(self.repo)
+        self.assertFalse(self.token.exists())
+        self.assertFalse((second / ".git" / "sdlc-push-ok").exists())
+        self.assertFalse(note.exists())
+        self.assertNotEqual(self.push().returncode, 0)
+
+    def test_cleanup_only_deletes_token_files(self):
+        victim = self.repo.parent / "victim"
+        victim.write_text("keep\n")
+        (self.repo.parent / "sdlc-push-ok").mkdir()  # can't be unlinked; the rest still must be
+        self.token.write_text("{}")
+        note = self.repo / ".git" / "sdlc-push-elsewhere"
+        note.write_text(f"{victim}\n\nsdlc-push-ok\n{self.repo.parent}/sdlc-push-ok\n{self.token}\n")
+        self.drift(self.repo)
+        self.assertEqual(victim.read_text(), "keep\n")
+        self.assertFalse(self.token.exists())
+        self.assertFalse(note.exists())
+
+    def test_note_is_gate_state(self):
+        r = gate(self.repo, "Write", {"file_path": str(self.repo / ".git" / "sdlc-push-elsewhere")})
+        self.assertEqual(r.returncode, 2)
+
+    def test_session_outside_a_repo_is_refused(self):
+        r = self.run_gate(f"git -C {self.other} push", cwd=self.repo.parent)
+        self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+        self.assertFalse(self.token.exists())
 
     def test_prepush_accepts_once(self):
         self.reason(f"git -C {self.other} push -u origin feature/y")

@@ -72,17 +72,32 @@ def default_base(root: Path) -> str:
 
 
 PUSH_TOKEN_TTL = 60
+PUSH_TOKEN = "sdlc-push-ok"
+PUSH_NOTE = "sdlc-push-elsewhere"  # in the session repo: tokens written into other repos
 
 
 def push_token_path(root: Path) -> Path | None:
     gd = git(root, "rev-parse", "--absolute-git-dir")
-    return Path(gd) / "sdlc-push-ok" if gd else None
+    return Path(gd) / PUSH_TOKEN if gd else None
 
 
 def clear_push_token(root: Path) -> None:
     p = push_token_path(root)
-    if p:
-        p.unlink(missing_ok=True)
+    if not p:
+        return
+    p.unlink(missing_ok=True)
+    note = p.with_name(PUSH_NOTE)
+    try:
+        noted = note.read_text().splitlines()
+    except (OSError, ValueError):
+        noted = []
+    for other in map(Path, noted):
+        if other.is_absolute() and other.name == PUSH_TOKEN:
+            try:
+                other.unlink(missing_ok=True)
+            except OSError:
+                pass  # it still expires; the other tokens and the drift check must go on
+    note.unlink(missing_ok=True)
 
 
 def _base_ref(root: Path, base: str) -> str | None:

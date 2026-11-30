@@ -124,6 +124,14 @@ def ask_publish(command: str, cwd: Path) -> None:
     path = sdlc.push_token_path(root)
     if not path:
         return
+    if other:  # drift.py only looks at the session repo, so leave it a pointer to this token
+        session = sdlc.repo_root(cwd)
+        here = session and sdlc.push_token_path(session)
+        if not here:
+            return
+        if here != path:
+            with here.with_name(sdlc.PUSH_NOTE).open("a") as note:
+                note.write(f"{path}\n")
     path.write_text(json.dumps({"pushes": pushes, "expires": time.time() + sdlc.PUSH_TOKEN_TTL}))
     where = f" in {root} ({head_name(branch)})" if other else ""
     ask(f"`git push`{where} will publish {', '.join(p['ref'].removeprefix('refs/heads/') for p in pushes)} "
