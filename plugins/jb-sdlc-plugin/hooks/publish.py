@@ -5,6 +5,7 @@ Anything not confidently classified returns, so the gate's refusals apply."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import sys
@@ -16,6 +17,10 @@ import sdlc
 SHELL_META = re.compile(r"[;&|<>`$()\\\n\r]")
 DQ_META = re.compile(r"[`$\\\n\r]")  # still run inside double quotes; ( ) ; & | < > are literal there
 PUSH_FLAGS = {"-u", "--set-upstream", "-q", "--quiet", "-v", "--verbose", "-n", "--dry-run"}
+QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")  # exact only once has_shell_meta has ruled out escapes
+EXPANDS = re.compile(r"[~*?\[{#^]|(?<!\S)=")  # unquoted, the shell may turn these into other words
+EXPANDS_DIR = re.compile(r"[~*?\[{]|^=")
+GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")  # these override -C
 
 
 def has_shell_meta(command: str) -> bool:
@@ -37,6 +42,29 @@ def has_shell_meta(command: str) -> bool:
         elif SHELL_META.match(ch):
             return True
     return bool(quote)
+
+
+def other_repo(command: str, cwd: Path) -> tuple[Path, list[str]] | None:
+    """(target root, words without -C) for a plain `git -C <dir> push`; None if unsure."""
+    if has_shell_meta(command) or any(v in os.environ for v in GIT_LOCATION_ENV):
+        return None
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return None
+    if words[:2] != ["git", "-C"] or words[3:4] != ["push"]:
+        return None
+    if EXPANDS.search(QUOTED.sub("q", command)):  # e.g. {origin,--force}
+        return None
+    name = words[2]
+    target = cwd / name
+    if not name or EXPANDS_DIR.search(name) or not target.is_dir():
+        return None
+    root = sdlc.repo_root(target)
+    # core.worktree can report a top level that belongs to a different repository.
+    if not root or sdlc.push_token_path(root) != sdlc.push_token_path(target):
+        return None
+    return root, ["git", *words[3:]]
 
 
 def ask_commit(command: str) -> None:
@@ -63,9 +91,12 @@ def ask_publish(command: str, cwd: Path) -> None:
     if words[:1] == ["gh"] and words[1:2] in (["pr"], ["release"]) and words[2:3] in (["create"], ["new"]):
         effect = "open a pull request" if words[1] == "pr" else "create a GitHub release"
         ask(f"`{' '.join(words[:3])}` will {effect}.")
+    other = other_repo(command, cwd)
+    if other:
+        words = other[1]
     if words[:2] != ["git", "push"]:
         return
-    root = sdlc.repo_root(cwd)
+    root = other[0] if other else sdlc.repo_root(cwd)
     if not root:
         return
     pos = []
@@ -94,8 +125,13 @@ def ask_publish(command: str, cwd: Path) -> None:
     if not path:
         return
     path.write_text(json.dumps({"pushes": pushes, "expires": time.time() + sdlc.PUSH_TOKEN_TTL}))
-    ask(f"`git push` will publish {', '.join(p['ref'].removeprefix('refs/heads/') for p in pushes)} "
+    where = f" in {root} ({head_name(branch)})" if other else ""
+    ask(f"`git push`{where} will publish {', '.join(p['ref'].removeprefix('refs/heads/') for p in pushes)} "
         f"to {remote}.")
+
+
+def head_name(branch: str) -> str:
+    return f"branch '{branch}'" if branch else "detached HEAD"
 
 
 def ask(reason: str) -> None:

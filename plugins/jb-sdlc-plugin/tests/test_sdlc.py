@@ -409,7 +409,7 @@ class TestReviewFindings(Repo):
 class TestNoPublishAndEvidence(Repo):
     def test_never_pushes_opens_or_merges_prs(self):
         sh(self.repo, "git", "checkout", "-qb", "feature/x")
-        for cmd in ("git push -u origin HEAD", "gh pr create --fill"):
+        for cmd in ("git push -u origin HEAD", "git -C . push", "gh pr create --fill"):
             r = gate(self.repo, "Bash", {"command": cmd})
             self.assertEqual(r.returncode, 0, cmd)
             out = json.loads(r.stdout)["hookSpecificOutput"]
@@ -462,7 +462,7 @@ class TestSecondReview(Repo):
         sh(self.repo, "git", "checkout", "-qb", "feature/x")
         for cmd in ("timeout 30 git push", "nice -n 5 git push", "sudo -u me git push",
                     "sleep 0 & git push", 'echo "$(git push)"', "bash -c 'git push origin HEAD'",
-                    "git -C . push", "gh  pr  merge 2", 'sh -c "gh pr merge 1"'):
+                    "gh  pr  merge 2", 'sh -c "gh pr merge 1"'):
             self.assertEqual(gate(self.repo, "Bash", {"command": cmd}).returncode, 2, cmd)
         for cmd in ("git stash push -m wip", "git log --oneline", "echo pushing"):
             self.assertEqual(gate(self.repo, "Bash", {"command": cmd}).returncode, 0, cmd)
@@ -1318,6 +1318,124 @@ class TestAskBeforePublish(Repo):
         self.approve_plan()
         r = gate(self.repo, "Bash", {"command": 'git commit -m "feat(x): y"'}, env={**ENV, "SDLC_ALLOW_PUSH": "1"})
         self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+
+class OtherRepo(Repo):
+    """A session in self.repo (on main) acting on a feature branch of another repo."""
+
+    def setUp(self):
+        super().setUp()
+        base = self.repo.parent
+        self.other = base / "other"
+        sh(base, "git", "clone", "-q", str(self.remote), str(self.other))
+        sh(self.other, "git", "checkout", "-qb", "feature/y")
+        self.token = self.other / ".git" / "sdlc-push-ok"
+
+    def run_gate(self, cmd, cwd=None, env=None):
+        return gate(cwd or self.repo, "Bash", {"command": cmd}, env=env)
+
+    def reason(self, cmd, cwd=None):
+        r = self.run_gate(cmd, cwd)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(r.stdout, f"no prompt for: {cmd}")
+        out = json.loads(r.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "ask")
+        return out["permissionDecisionReason"]
+
+    def head(self, repo):
+        return sh(repo, "git", "rev-parse", "HEAD").stdout.strip()
+
+
+class TestPushOtherRepo(OtherRepo):
+    def push(self):
+        return run(self.repo, "git", "-C", str(self.other), "push", "-q", "-u", "origin", "feature/y",
+                   env=claude_env())
+
+    def test_asks_with_repo_and_branch(self):
+        reason = self.reason(f"git -C {self.other} push -u origin feature/y")
+        self.assertIn(str(self.other), reason)
+        self.assertIn("branch 'feature/y'", reason)
+        tok = json.loads(self.token.read_text())
+        self.assertEqual(tok["pushes"], [{"ref": "refs/heads/feature/y", "sha": self.head(self.other)}])
+        self.assertFalse((self.repo / ".git" / "sdlc-push-ok").exists())
+
+    def test_relative_subdir_and_quoted_dirs_resolve_to_the_target_root(self):
+        (self.other / "sub dir").mkdir()
+        for cmd in ("git -C ../other push -u origin HEAD", f'git -C "{self.other}/sub dir" push',
+                    f"git -C '{self.other}' push -qu origin HEAD"):
+            with self.subTest(cmd=cmd):
+                self.assertIn(f"in {self.other} (", self.reason(cmd))
+                self.assertTrue(self.token.exists())
+                self.token.unlink()
+
+    def test_linked_worktree_of_the_session_repo(self):
+        wt = self.repo.parent / "wt"
+        sh(self.repo, "git", "worktree", "add", "-q", "-b", "feature/wt", str(wt))
+        self.assertIn(str(wt), self.reason(f"git -C {wt} push -u origin HEAD"))
+        self.assertTrue((self.repo / ".git" / "worktrees" / "wt" / "sdlc-push-ok").exists())
+
+    def test_dash_c_on_the_session_repo_asks(self):
+        self.reason("git -C . push -u origin HEAD", cwd=self.other)
+        self.assertTrue(self.token.exists())
+
+    def test_prepush_accepts_once(self):
+        self.reason(f"git -C {self.other} push -u origin feature/y")
+        r = self.push()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(self.token.exists())
+        sh(self.other, "git", "commit", "-qm", "more", "--allow-empty")
+        r = self.push()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("push not confirmed", r.stderr)
+
+    def test_unsafe_forms_refused(self):
+        o = self.other
+        plain = self.repo.parent / "plain"
+        plain.mkdir()
+        (plain / "file").write_text("x\n")
+        sh(o, "git", "branch", "-q", "feature/z")
+        forms = [f"git -C {o} {tail}" for tail in (
+            "push --force", "push -f origin HEAD", "push -uf origin HEAD", "push --force-with-lease",
+            "push origin +HEAD", "push --delete origin feature/y", "push origin :feature/y", "push --mirror",
+            "push --all", "push origin main", "push origin HEAD:main", "push origin HEAD:refs/heads/main",
+            f"push -C {o} origin HEAD", "push origin HEAD && id", "push; id", "push | cat", "push > f",
+            'push origin "$(id)"', "push origin HEAD\nid", "push origin HEAD # x",
+            "push {origin,--force} HEAD", "push origin feature/{y,z}", "push orig* HEAD", "push ~ HEAD",
+            "push =id HEAD", "push origin HEAD^")]
+        forms += [f"git -C {o} -C . push", f"git -C {o} -c user.name=x push", f"git -c user.name=x -C {o} push",
+                  f"git --no-pager -C {o} push", f"git -C {o} --no-pager push", f"git --git-dir={o}/.git push",
+                  f"git -C {o} --work-tree={o} push", f"cd . && git -C {o} push", f"timeout 30 git -C {o} push",
+                  f"/usr/bin/git -C {o} push", f"bash -c 'git -C {o} push'",
+                  "git -C ../oth* push", "git -C ../othe? push", "git -C ../[o]ther push",
+                  "git -C ../{other,repo} push", "git -C ~ push", 'git -C "~/x" push', "git -C '../oth*' push",
+                  "git -C =other push", 'git -C "" push', f"git -C {plain} push", f"git -C {plain}/file push",
+                  f"git -C {plain}/missing push", f"git -C {o}/.git push", f"git -C {self.remote} push"]
+        for cmd in forms:
+            with self.subTest(cmd=cmd):
+                r = self.run_gate(cmd)
+                self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+                self.assertFalse(self.token.exists())
+
+    def test_directories_that_look_like_expansions_are_refused(self):
+        for name in ("o*", "o?", "o[1]", "o{1}", "o~", "=o"):
+            sh(self.repo.parent, "git", "clone", "-q", str(self.remote), str(self.repo.parent / name))
+            sh(self.repo.parent / name, "git", "checkout", "-qb", "feature/y")
+            with self.subTest(name=name):
+                r = self.run_gate(f"git -C '{name}' push", cwd=self.repo.parent)
+                self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+
+    def test_inherited_git_dir_or_redirected_work_tree_is_refused(self):
+        cmd = f"git -C {self.other} push"
+        for var in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"):
+            with self.subTest(var=var):
+                r = self.run_gate(cmd, env={**ENV, var: str(self.repo / ".git")})
+                self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+        trick = self.repo.parent / "trick"
+        sh(self.repo.parent, "git", "clone", "-q", str(self.remote), str(trick))
+        sh(trick, "git", "config", "core.worktree", str(self.other))
+        r = self.run_gate(f"git -C {trick} push")
+        self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+        self.assertFalse(self.token.exists())
 
 
 class TestV2Layers(Repo):
