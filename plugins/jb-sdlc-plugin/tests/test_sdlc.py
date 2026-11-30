@@ -1678,7 +1678,7 @@ class TestUvCache(Repo):
             sh(outside, "git", "worktree", "add", "-q", str(wt), "main")
             self.assert_protected(self.reset(wt, self.new_commit(wt), env))
 
-    def test_other_checks_still_apply_inside(self):
+    def test_push_still_refused_inside(self):
         co = self.checkouts / "h" / "abc"
         self.checkout(co)
         env = self.env(UV_CACHE_DIR=self.cache)
