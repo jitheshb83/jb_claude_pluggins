@@ -1481,6 +1481,70 @@ class TestPushOtherRepo(OtherRepo):
         self.assertFalse(self.token.exists())
 
 
+class TestCommitOtherRepo(OtherRepo):
+    def stage(self, name="n.py"):
+        (self.other / name).write_text("n = 1\n")
+        sh(self.other, "git", "add", name)
+
+    def assert_refused(self, cmd, why, env=None):
+        r = self.run_gate(cmd, env=env)
+        self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+        self.assertIn(why, r.stderr)
+
+    def test_plain_commit_asks(self):
+        self.stage()
+        for cmd in (f'git -C {self.other} commit -m "feat(x): y"', f"git -C ../other commit -am msg",
+                    f"git -C '{self.other}' commit -m 'fix [a] {{b}} ~ *'", f"git -C {self.other} commit -C HEAD",
+                    f"git -C {self.other} commit --fixup HEAD~0", f'git -C {self.other} commit -m "eval fix"'):
+            with self.subTest(cmd=cmd):
+                reason = self.reason(cmd)
+                self.assertIn(f"branch 'feature/y' of {self.other}.", reason)
+
+    def test_detached_head_is_named(self):
+        sh(self.other, "git", "checkout", "-q", "--detach")
+        self.assertIn("detached HEAD", self.reason(f"git -C {self.other} commit -m x"))
+
+    def test_failing_checks_refused(self):
+        cmd = f"git -C {self.other} commit -m x"
+        sh(self.other, "git", "checkout", "-q", "main")
+        self.assert_refused(cmd, "on 'main'")
+        sh(self.other, "git", "checkout", "-q", "feature/y")
+        self.stage("m.py")
+        sh(self.other, "git", "commit", "-qm", "m")
+        sh(self.other, "git", "push", "-qu", "origin", "feature/y")
+        sh(self.other, "git", "push", "-q", "origin", "feature/y:main")
+        sh(self.other, "git", "fetch", "-q")
+        self.assert_refused(cmd, "merged")
+
+    def test_unapproved_code_refused(self):
+        cli(self.other, "new", "Elsewhere")
+        sh(self.other, "git", "add", "-A")
+        sh(self.other, "git", "commit", "-qm", "docs")
+        self.reason(f"git -C {self.other} commit -m docs")
+        (self.other / "app.py").write_text("x = 2\n")
+        self.assert_refused(f"git -C {self.other} commit -am code", "code commits (app.py)")
+        self.stage()
+        self.assert_refused(f"git -C {self.other} commit -m code", "code commits (n.py)")
+
+    def test_allow_push_skips_prompt(self):
+        env = {**ENV, "SDLC_ALLOW_PUSH": "1"}
+        r = self.run_gate(f"git -C {self.other} commit -m x", env=env)
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+        sh(self.other, "git", "checkout", "-q", "main")
+        self.assert_refused(f"git -C {self.other} commit -m x", "on 'main'", env=env)
+
+    def test_other_dash_c_forms_behave_as_before(self):
+        sh(self.other, "git", "checkout", "-q", "main")
+        o = self.other
+        for cmd in (f"git -C {o} commit -m x && id", f"timeout 30 git -C {o} commit -m x",
+                    f"git -C {o} -c user.name=x commit -m x", f"git -C {o} -C . commit -m x",
+                    "git -C ../oth* commit -m x", f"git -C {self.repo.parent}/missing commit -m x"):
+            with self.subTest(cmd=cmd):
+                r = self.run_gate(cmd)
+                self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+        self.assert_refused(f"git -c user.name=x -C {o} commit -m x", "on 'main'")  # the session repo's
+
+
 class TestV2Layers(Repo):
     """v2: shell writes are caught by results (drift, tamper, git hooks), not by parsing."""
 

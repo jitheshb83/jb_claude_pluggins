@@ -45,16 +45,17 @@ def has_shell_meta(command: str) -> bool:
 
 
 def other_repo(command: str, cwd: Path) -> tuple[Path, list[str]] | None:
-    """(target root, words without -C) for a plain `git -C <dir> push`; None if unsure."""
+    """(target root, words without -C) for a plain `git -C <dir> push|commit`; None if unsure."""
     if has_shell_meta(command) or any(v in os.environ for v in GIT_LOCATION_ENV):
         return None
     try:
         words = shlex.split(command)
     except ValueError:
         return None
-    if words[:2] != ["git", "-C"] or words[3:4] != ["push"]:
+    if words[:2] != ["git", "-C"] or words[3:4] not in (["push"], ["commit"]):
         return None
-    if EXPANDS.search(QUOTED.sub("q", command)):  # e.g. {origin,--force}
+    # e.g. {origin,--force}. A commit is not narrowed this way: unrecognised, it would run unprompted.
+    if words[3] == "push" and EXPANDS.search(QUOTED.sub("q", command)):
         return None
     name = words[2]
     target = cwd / name
@@ -67,8 +68,17 @@ def other_repo(command: str, cwd: Path) -> tuple[Path, list[str]] | None:
     return root, ["git", *words[3:]]
 
 
-def ask_commit(command: str) -> None:
-    """Ask the user for a plain `git commit`; returns for anything not confidently plain."""
+def commit_target(command: str, cwd: Path) -> Path | None:
+    """The target repo of a plain `git -C <dir> commit`, else None."""
+    other = other_repo(command, cwd)
+    return other[0] if other and other[1][1] == "commit" else None
+
+
+def ask_commit(command: str, target: Path | None = None) -> None:
+    """Ask the user for a plain `git commit`; returns for anything not confidently plain.
+    `target` is the root other_repo() returned for a `git -C` commit."""
+    if target:
+        ask(f"`git commit` will record a commit on {head_name(sdlc.current_branch(target))} of {target}.")
     if has_shell_meta(command):
         return
     try:

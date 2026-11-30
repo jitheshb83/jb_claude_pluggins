@@ -8,7 +8,7 @@ state-integrity checks. This gate only adds what those can't see before a tool r
 Edit/Write/MultiEdit/NotebookEdit
   docs/sdlc/*/state.json        -> always refused; only sdlc.py writes approvals
   code outside docs/sdlc        -> refused until the branch's spec+plan are approved
-Bash (pattern checks, not a shell parser)
+Bash (pattern checks, not a shell parser; a plain `git -C <dir> push|commit` is judged on <dir>)
   git push (plain, not forced, not to main/master), gh pr create|new, gh release create|new
                                 -> "ask": the user confirms in the permission prompt; a push
                                    also writes a 60s one-shot token the pre-push hook checks
@@ -18,9 +18,8 @@ Bash (pattern checks, not a shell parser)
                                 -> refused (SDLC_ALLOW_PUSH=1, set by the user, lifts)
   switching the git hooks off   -> refused: --no-verify, core.hooksPath, GIT_CONFIG_*,
                                    CLAUDECODE/SDLC_* assignments, env -i/-u
-  git commit                    -> refused on main/master or a merged branch, and when it
-                                   would commit code before plan approval; otherwise a plain
-                                   commit is an "ask" (SDLC_ALLOW_PUSH=1 skips the prompt)
+  git commit                    -> refused on main/master or a merged branch, or for code before
+                                   plan approval; else a plain one asks (not if SDLC_ALLOW_PUSH=1)
 
 Exit 0 allows, exit 2 refuses (stderr goes to Claude). SDLC_GATES=off disables.
 On an internal error it refuses git/gh commands and allows everything else.
@@ -36,7 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import sdlc  # noqa: E402
-from publish import ask_commit, ask_publish  # noqa: E402
+from publish import ask_commit, ask_publish, commit_target  # noqa: E402
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 _RAW = ""
@@ -200,9 +199,10 @@ def gate_bash(command: str, cwd: Path) -> None:
         if untracked:
             block(f"refused: this would delete uncommitted SDLC docs ({untracked.splitlines()[0]}). "
                   f"Commit docs/sdlc first.")
-    if re.search(GIT + r"\s+-C\b", scan.split("\n;\n")[0]):  # unjoined only: this one loosens
-        root = None  # another repo: its own git hooks check the commit
-    if root and "commit" in found:
+    target = commit_target(command, cwd)
+    if target or re.search(GIT + r"\s+-C\b", scan.split("\n;\n")[0]):  # unjoined only: this one loosens
+        root = target  # another repo: unless the commit is plain, only its own git hooks check it
+    if root and (target or "commit" in found):
         feat = sdlc.active_feature(root)
         reason = sdlc.check_branch(root, (feat or {}).get("base"))
         if reason:
@@ -216,7 +216,7 @@ def gate_bash(command: str, cwd: Path) -> None:
             if reason:
                 block(f"`git commit` refused — {reason}")
         if not allow_push:
-            ask_commit(command)
+            ask_commit(command, target)
 
 
 def main() -> None:
