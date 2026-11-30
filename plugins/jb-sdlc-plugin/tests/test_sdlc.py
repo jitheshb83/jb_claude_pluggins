@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1543,6 +1544,159 @@ class TestCommitOtherRepo(OtherRepo):
                 r = self.run_gate(cmd)
                 self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
         self.assert_refused(f"git -c user.name=x -C {o} commit -m x", "on 'main'")  # the session repo's
+
+
+TOY_BACKEND = '''import os, zipfile
+
+def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
+    name, info = "smoke_tool-0.1.0-py3-none-any.whl", "smoke_tool-0.1.0.dist-info/"
+    with zipfile.ZipFile(os.path.join(wheel_directory, name), "w") as z:
+        z.write("smoke_tool.py")
+        z.writestr(info + "METADATA", "Metadata-Version: 2.1\\nName: smoke-tool\\nVersion: 0.1.0\\n")
+        z.writestr(info + "WHEEL", "Wheel-Version: 1.0\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n")
+        z.writestr(info + "entry_points.txt", "[console_scripts]\\nsmoke-tool = smoke_tool:main\\n")
+        z.writestr(info + "RECORD", "")
+    return name
+'''
+TOY_PROJECT = '''[build-system]
+requires = []
+build-backend = "backend"
+backend-path = ["."]
+[project]
+name = "smoke-tool"
+version = "0.1.0"
+'''
+
+
+class TestUvCache(Repo):
+    def setUp(self):
+        super().setUp()
+        self.base = self.repo.parent
+        self.cache = self.base / "cache"
+        self.checkouts = self.cache / "git-v0" / "checkouts"
+
+    def env(self, **extra):
+        env = {k: v for k, v in claude_env().items() if not k.startswith("UV_") and k != "XDG_CACHE_HOME"}
+        return {**env, "HOME": str(self.base / "home"), **{k: str(v) for k, v in extra.items()}}
+
+    def checkout(self, path):
+        """A clone on main with no remote-tracking ref, plus a commit no remote has."""
+        sh(self.base, "git", "clone", "-q", str(self.remote), str(path))
+        sh(path, "git", "remote", "remove", "origin")
+        sh(path, "git", "remote", "add", "origin", str(self.remote))
+        return self.new_commit(path)
+
+    def new_commit(self, repo):
+        return sh(repo, "git", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "new").stdout.strip()
+
+    def reset(self, cwd, sha, env):
+        return run(cwd, "git", "reset", "-q", "--hard", sha, env=env)
+
+    def assert_protected(self, r):
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("no remote has", r.stderr)
+
+    def test_main_may_move_inside_cache(self):
+        link = self.base / "cache-link"
+        link.symlink_to(self.cache)
+        xdg, home = self.base / "xdg", self.base / "home"
+        cases = {
+            "UV_CACHE_DIR": (self.cache, {"UV_CACHE_DIR": self.cache, "XDG_CACHE_HOME": xdg}),
+            "symlinked cache": (self.cache, {"UV_CACHE_DIR": link}),
+            "XDG_CACHE_HOME": (xdg / "uv", {"XDG_CACHE_HOME": xdg}),
+            "default": (home / ".cache" / "uv", {}),
+            "empty UV_CACHE_DIR": (xdg / "uv", {"UV_CACHE_DIR": "", "XDG_CACHE_HOME": xdg}),
+            "relative UV_CACHE_DIR": (xdg / "uv", {"UV_CACHE_DIR": "rel", "XDG_CACHE_HOME": xdg}),
+            "relative XDG_CACHE_HOME": (home / ".cache" / "uv", {"XDG_CACHE_HOME": "rel"}),
+        }
+        for i, (name, (cache, env)) in enumerate(cases.items()):
+            with self.subTest(name):
+                co = cache / "git-v0" / "checkouts" / f"h{i}" / "abc"
+                sha = self.checkout(co)
+                r = self.reset(co, sha, self.env(**env))
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(sh(co, "git", "rev-parse", "main").stdout.strip(), sha)
+
+    def test_outside_lookalike_symlink_protected(self):
+        env = self.env(UV_CACHE_DIR=self.cache)
+        outside = self.base / "outside"
+        cases = {
+            "ordinary repo": outside,
+            "git db": self.cache / "git-v0" / "db" / "h",
+            "name prefix": self.cache / "git-v0" / "checkouts-old" / "h",
+            "other root": self.base / "elsewhere" / "git-v0" / "checkouts" / "h",
+            "default cache while overridden": self.base / "home" / ".cache" / "uv" / "git-v0" / "checkouts" / "h",
+        }
+        for name, repo in cases.items():
+            with self.subTest(name):
+                self.assert_protected(self.reset(repo, self.checkout(repo), env))
+        self.checkouts.mkdir(parents=True)
+        link = self.checkouts / "link"
+        link.symlink_to(outside)
+        with self.subTest("symlink pointing out"):
+            self.assert_protected(self.reset(link, self.new_commit(outside), env))
+        with self.subTest("relative cache value"):
+            repo = self.base / "rel" / "git-v0" / "checkouts" / "h"
+            sha = self.checkout(repo)
+            self.assert_protected(self.reset(repo, sha, self.env(UV_CACHE_DIR="../../../..")))
+
+    def test_every_git_location_must_be_inside(self):
+        env = self.env(UV_CACHE_DIR=self.cache)
+        inside, outside = self.checkouts / "h" / "in", self.base / "outside"
+        self.checkout(inside)
+        self.checkout(outside)
+        move = ("update-ref", "refs/heads/main")
+        with self.subTest("git dir outside"):
+            self.assert_protected(run(inside, "git", f"--git-dir={outside}/.git", f"--work-tree={inside}",
+                                      *move, self.new_commit(outside), env=env))
+        with self.subTest("work tree outside"):
+            self.assert_protected(run(outside, "git", f"--git-dir={inside}/.git", f"--work-tree={outside}",
+                                      *move, self.new_commit(inside), env=env))
+        with self.subTest("common dir outside"):
+            shim = self.checkouts / "h" / "shim"
+            (shim / ".git").mkdir(parents=True)
+            (shim / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+            (shim / ".git" / "commondir").write_text(f"{outside}/.git\n")
+            self.assert_protected(run(shim, "git", *move, self.new_commit(outside), env=env))
+        with self.subTest("linked worktree of an outside repo"):
+            sh(outside, "git", "checkout", "-qb", "feature/free")
+            wt = self.checkouts / "h" / "wt"
+            sh(outside, "git", "worktree", "add", "-q", str(wt), "main")
+            self.assert_protected(self.reset(wt, self.new_commit(wt), env))
+
+    def test_other_checks_still_apply_inside(self):
+        co = self.checkouts / "h" / "abc"
+        self.checkout(co)
+        env = self.env(UV_CACHE_DIR=self.cache)
+        sh(co, "git", "checkout", "-qb", "feature/x")
+        sh(co, "git", "commit", "-qm", "work", "--allow-empty")
+        r = run(co, "git", "push", "-q", "origin", "HEAD", env=env)
+        self.assertIn("push not confirmed", r.stderr)
+        r = run(co, "git", "push", "-q", "origin", "HEAD:main", env={**env, "SDLC_ALLOW_PUSH": "1"})
+        self.assertIn("base branches change only via a PR", r.stderr)
+        sh(co, "git", "checkout", "-q", "main")
+        r = run(co, "git", "commit", "-qm", "x", "--allow-empty", env=env)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("Never commit to the base branch", r.stderr)
+
+    @unittest.skipUnless(os.environ.get("UVSMOKE") == "1" and shutil.which("uv"), "set UVSMOKE=1 (needs uv)")
+    def test_real_uv_install(self):
+        src = self.base / "tool-src"
+        sh(self.base, "git", "init", "-q", "-b", "main", str(src))
+        (src / "pyproject.toml").write_text(TOY_PROJECT)
+        (src / "backend.py").write_text(TOY_BACKEND)
+        env = self.env(UV_CACHE_DIR=self.cache, UV_TOOL_DIR=self.base / "tools",
+                       UV_TOOL_BIN_DIR=self.base / "bin", UV_PYTHON=sys.executable,
+                       UV_PYTHON_DOWNLOADS="never", UV_NO_CONFIG="1")
+        for word in ("one", "two"):
+            (src / "smoke_tool.py").write_text(f"def main():\n    print('{word}')\n")
+            sh(src, "git", "add", ".")
+            sh(src, "git", "commit", "-qm", word)
+            r = run(self.base, "uv", "tool", "install", "--no-index", "--force", "--reinstall",
+                    f"git+{src.as_uri()}", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(run(self.base, str(self.base / "bin" / "smoke-tool"), env=env).stdout, f"{word}\n")
+        self.assertEqual(len(list(self.checkouts.glob("*/*/smoke_tool.py"))), 2)
 
 
 class TestV2Layers(Repo):
