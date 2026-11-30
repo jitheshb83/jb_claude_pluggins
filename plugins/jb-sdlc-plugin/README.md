@@ -66,9 +66,9 @@ flowchart TD
 | `hooks/route.py` | UserPromptSubmit | Adds one context line pointing development prompts at `sdlc`, and announces the active feature and phase. |
 | `hooks/lean.py` | PostToolUse | Flags output-token waste as it's written: comment-heavy edits, comments that narrate code, commented-out code, and whole-file Writes that changed only a little. It sends a one-line hint back and never blocks. |
 | `hooks/session.py` | SessionStart | Routes this session's git through `githooks/` (via `CLAUDE_ENV_FILE`; no repo or global config changes). |
-| `githooks/` | git hooks | `pre-push` refuses any push from a Claude session unless the gate just asked you and you confirmed (a one-shot, 60-second token bound to the branch and commit). `pre-commit` runs the fresh-branch check and refuses code commits before plan approval. `pre-merge-commit` refuses merges into the base, and `reference-transaction` refuses moving `main`/`master` anywhere except to `origin/<base>`, so `git pull` still works. All of them hand off to the repo's own hooks. |
+| `githooks/` | git hooks | `pre-push` refuses any push from a Claude session unless the gate just asked you and you confirmed (a one-shot, 60-second token bound to the branch and commit). `pre-commit` runs the fresh-branch check and refuses code commits before plan approval. `pre-merge-commit` refuses merges into the base, and `reference-transaction` refuses moving `main`/`master` anywhere except to `origin/<base>`, so `git pull` still works (clones in uv's git cache are exempt, see the threat model). All of them hand off to the repo's own hooks. |
 | `hooks/drift.py` | PostToolUse (Bash) | Checks results, not command text: reports code files changed since the feature started while the plan is unapproved. |
-| `hooks/gate.py` | PreToolUse | Thin early warning: patterns rather than a shell parser. Edit/Write to code before plan approval and to `state.json` are refused. In Bash a plain `git commit`, feature-branch `git push`, `gh pr create|new` or `gh release create|new` asks you to confirm; it refuses other forms of the push and the creations, `gh pr merge`, `gh release delete|delete-asset|edit|upload`, `gh api` writes to PRs, merges and releases, switching the hooks off (`--no-verify`, `core.hooksPath`, `CLAUDECODE`/`SDLC_*`/`GIT_CONFIG_*`), and `git commit` on a stale branch or before approval. A non-plain commit (chained or wrapped) that passes those checks is not refused: it runs without the prompt. |
+| `hooks/gate.py` | PreToolUse | Thin early warning: patterns rather than a shell parser. Edit/Write to code before plan approval and to `state.json` are refused. In Bash a plain `git commit`, feature-branch `git push` (both also as `git -C <dir> …`), `gh pr create|new` or `gh release create|new` asks you to confirm; it refuses other forms of the push and the creations, `gh pr merge`, `gh release delete|delete-asset|edit|upload`, `gh api` writes to PRs, merges and releases, switching the hooks off (`--no-verify`, `core.hooksPath`, `CLAUDECODE`/`SDLC_*`/`GIT_CONFIG_*`), and `git commit` on a stale branch or before approval. A non-plain commit (chained or wrapped) that passes those checks is not refused: it runs without the prompt. |
 | `scripts/sdlc.py` | stdlib CLI | `new`, `track`, `status`, `approve`, `reopen`, `revert-drift`, `abandon`, `check-diagrams`, `check-branch`. |
 | `references/diagrams.md` | — | Mermaid house style (muted, semantic palette that works in light and dark themes) and templates: user flow, change map, sequence, lanes, state, ER. |
 
@@ -156,7 +156,7 @@ file re-opens its gate and every gate after it.
 
 | Rule | How |
 |---|---|
-| **Ask before publishing** | A plain `git push` of a feature branch (not forced, not to `main`/`master`), a plain `gh pr create|new` or `gh release create|new`, and a plain `git commit` (once the commit checks pass) are not refused: the gate answers "ask", so you confirm each one in Claude Code's permission prompt. `( ) ; & | < >` inside quotes (a title like `"feat(ci): x"`) is fine; `$`, backticks and `\` stay refused, as do unbalanced quotes. `SDLC_ALLOW_PUSH=1` (set by you) skips the commit prompt. A `deny` rule in `settings.json` pre-empts the hook's ask. Merges (`gh pr merge`, gh api writes to pulls/merges, `git merge` on `main`/`master`), changes to releases (`gh release delete|delete-asset|edit|upload`, gh api writes to releases), force pushes, deletes, pushes to the base branch, and any push or PR or release creation that is compound or not confidently classified (wrappers, `-C`, `bash -c`, `$(…)`, chains) stay refused. A non-plain commit that passes the commit checks is not refused: it runs without the prompt. `gh release list|view|download` and `gh api` reads (no write method or field flag) stay allowed; on PR, merge and release paths a field flag counts as a write, even with an explicit GET. Ship ends with a local commit, a `pr.md`, and the push and PR commands. Merging plan lanes into the feature branch is still allowed. |
+| **Ask before publishing** | A plain `git push` of a feature branch (not forced, not to `main`/`master`), a plain `gh pr create|new` or `gh release create|new`, and a plain `git commit` (once the commit checks pass) are not refused: the gate answers "ask", so you confirm each one in Claude Code's permission prompt. `( ) ; & | < >` inside quotes (a title like `"feat(ci): x"`) is fine; `$`, backticks and `\` stay refused, as do unbalanced quotes. `git -C <dir> push` and `git -C <dir> commit` are plain too when `<dir>` is an existing git repo and nothing else precedes the verb: the same rules and commit checks run against that repo, and the prompt names its path and branch. `<dir>` can't contain `~ * ? [ {` or start with `=`, and `GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR` must be unset. A `-C` push also needs the session to be in a git repo, and refuses unquoted `~ * ? [ { # ^` or a word starting with `=` anywhere (so write `HEAD~1` in quotes). `SDLC_ALLOW_PUSH=1` (set by you) skips the commit prompt. A `deny` rule in `settings.json` pre-empts the hook's ask. Merges (`gh pr merge`, gh api writes to pulls/merges, `git merge` on `main`/`master`), changes to releases (`gh release delete|delete-asset|edit|upload`, gh api writes to releases), force pushes, deletes, pushes to the base branch, and any push or PR or release creation that is compound or not confidently classified (wrappers, a second `-C`, other global options such as `-c` or `--git-dir`, `bash -c`, `$(…)`, chains) stay refused. A non-plain commit that passes the commit checks is not refused: it runs without the prompt. Any other `-C` commit form gets neither the gate's checks nor the prompt; only the target repo's git hooks check it. `gh release list|view|download` and `gh api` reads (no write method or field flag) stay allowed; on PR, merge and release paths a field flag counts as a write, even with an explicit GET. Ship ends with a local commit, a `pr.md`, and the push and PR commands. Merging plan lanes into the feature branch is still allowed. |
 | **Every plan approved first** | **Lite and full:** code changes outside `docs/sdlc/` are blocked until you approve `plan.md`, whether made with Edit, Write, MultiEdit or NotebookEdit, or through shell writes (`>`, `tee`, `sed -i`, `cp`, `mv`, `rm`, `touch`, `patch`, `git apply`). **Quick:** a 2–4 line plan in chat needs your explicit yes; the skill requires this, since there are no files for a hook to check. Re-plans and review fix lists need approval too. |
 | **Discussion, with evidence** | Spec and plan start with a discussion round: the evidence found, the approach and its alternative, and questions for you. `approve` refuses when a required section is empty, when `## Evidence` cites nothing that was actually read or run (`path:line` or a `` `command` ``), when `## Open questions` isn't `None`, or when `--note` doesn't carry your words. |
 | **Approvals can't be forged** | Only `sdlc.py approve` writes `state.json`; the hook blocks edits to it. Approvals are tied to each file's sha256. Re-approving an edited spec or plan clears the build and review approvals after it, and dropping from full to lite needs `--note` with your words and re-opens the plan. |
@@ -198,6 +198,20 @@ undo local controls. Enforcement works in layers, strongest first:
    60-second expiry) that `pre-push` accepts once and deletes. `drift.py` also
    deletes it after every Bash call. If you deny the prompt, it stays valid
    until it expires or the next Bash call, but only for that exact ref and sha.
+   A `git -C` push writes the token into the target repo and notes its path in
+   the session repo (`<git-dir>/sdlc-push-elsewhere`), so `drift.py` deletes
+   it the same way. To judge a `-C` command the gate runs git in the target
+   repo before you're asked (a commit check may `git fetch`), under that
+   repo's own git config.
+
+   `reference-transaction` skips its base-branch refusal, and nothing else,
+   when the work tree, git dir and common dir all resolve inside
+   `<uv cache>/git-v0/checkouts`: uv resets `main` in those clones during
+   `uv tool install git+…`. The cache is `UV_CACHE_DIR`, else
+   `$XDG_CACHE_HOME/uv`, else `~/.cache/uv`; relative values are ignored.
+   The hook doesn't see uv's `--cache-dir` flag, so such an install stays
+   refused. Anyone who points `UV_CACHE_DIR` somewhere and puts a repo under
+   it escapes base protection; that is deliberate evasion, outside this model.
 2. **Results check (`drift.py`).** After every Bash command it compares
    `git status` against the baseline recorded by `sdlc.py new`. Claude is
    told about unapproved code changes and reverts its own with
@@ -244,4 +258,8 @@ Requires `python3` (stdlib only) and `git`; `gh` is recommended.
 
 ```bash
 python3 -m unittest discover -s plugins/jb-sdlc-plugin/tests -v
+UVSMOKE=1 python3 -m unittest discover -s plugins/jb-sdlc-plugin/tests -k test_real_uv_install
 ```
+
+The second line runs a real `uv tool install` against temporary cache, tool and
+bin directories.
