@@ -1462,11 +1462,13 @@ class TestPushOtherRepo(OtherRepo):
 
     def test_directories_that_look_like_expansions_are_refused(self):
         for name in ("o*", "o?", "o[1]", "o{1}", "o~", "=o"):
-            sh(self.repo.parent, "git", "clone", "-q", str(self.remote), str(self.repo.parent / name))
-            sh(self.repo.parent / name, "git", "checkout", "-qb", "feature/y")
+            sh(self.repo, "git", "clone", "-q", str(self.remote), str(self.repo / name))
+            sh(self.repo / name, "git", "checkout", "-qb", "feature/y")
             with self.subTest(name=name):
-                r = self.run_gate(f"git -C '{name}' push", cwd=self.repo.parent)
+                r = self.run_gate(f"git -C '{name}' push")
                 self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+                r = self.run_gate(f"git -C '{name}' commit -m x")  # not recognised: no prompt
+                self.assertNotIn('"ask"', r.stdout)
 
     def test_inherited_git_dir_or_redirected_work_tree_is_refused(self):
         cmd = f"git -C {self.other} push"
@@ -1638,7 +1640,7 @@ class TestUvCache(Repo):
         with self.subTest("relative cache value"):
             repo = self.base / "rel" / "git-v0" / "checkouts" / "h"
             sha = self.checkout(repo)
-            self.assert_protected(self.reset(repo, sha, self.env(UV_CACHE_DIR="../../../..")))
+            self.assert_protected(self.reset(repo, sha, self.env(UV_CACHE_DIR="../../..")))
 
     def test_every_git_location_must_be_inside(self):
         env = self.env(UV_CACHE_DIR=self.cache)
@@ -1658,6 +1660,18 @@ class TestUvCache(Repo):
             (shim / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
             (shim / ".git" / "commondir").write_text(f"{outside}/.git\n")
             self.assert_protected(run(shim, "git", *move, self.new_commit(outside), env=env))
+        with self.subTest("git dir outside, common dir inside"):
+            gd = self.base / "shimdir"
+            gd.mkdir()
+            (gd / "HEAD").write_text("ref: refs/heads/main\n")
+            (gd / "commondir").write_text(f"{inside}/.git\n")
+            self.assert_protected(run(inside, "git", f"--git-dir={gd}", f"--work-tree={inside}",
+                                      *move, self.new_commit(inside), env=env))
+        with self.subTest(".git symlinked outside"):
+            linked = self.checkouts / "h" / "linked"
+            linked.mkdir()
+            (linked / ".git").symlink_to(outside / ".git")
+            self.assert_protected(run(linked, "git", *move, self.new_commit(outside), env=env))
         with self.subTest("linked worktree of an outside repo"):
             sh(outside, "git", "checkout", "-qb", "feature/free")
             wt = self.checkouts / "h" / "wt"
