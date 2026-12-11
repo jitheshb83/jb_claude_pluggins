@@ -828,6 +828,24 @@ class DocsTest(unittest.TestCase):
             self.assertIn(needle, sdlc_skill)
 
 
+    def test_c2_docs_needles(self):
+        def read(*parts):
+            return " ".join(PLUGIN.joinpath(*parts).read_text().split())
+        readme = read("README.md")
+        self.assertNotIn("`approve review` refuses gaps", read("skills", "sdlc", "SKILL.md"))
+        accept = next(p for p in PLUGIN.joinpath("README.md").read_text().split("\n\n")
+                      if p.startswith("`approve review` refuses when"))
+        self.assertIn("Your words are stored in the committed `state.json`, so never put private data in them.",
+                      " ".join(accept.split()))
+        conf = readme.split("## Conformance and the PR body")[1].split("## Cost and models")[0]
+        self.assertNotIn("one row per file changed outside `docs/sdlc/`", conf)
+        privacy = readme.split("- **Privacy.**")[1].split("## Components")[0]
+        self.assertIn("The one exception is the seat input files", privacy)
+        self.assertIn("**C2: hardening** (0.6.1, shipped)", readme)
+        self.assertEqual(json.loads(PLUGIN.joinpath(".claude-plugin", "plugin.json").read_text())["version"],
+                         "0.6.1")
+
+
 LITE_PLAN = ("# Plan (lite): Thing\n## Goal\n- fix x\n## Evidence\n- app.py:1 sets x = 1\n"
              "## Acceptance criteria\n- AC1: given x, then y\n## Changes\n| File | Change |\n|---|---|\n"
              "| `app.py` | set x |\n## Steps\n1. do it\n## Test plan\n| AC | Test (file::name) | Kind |\n"

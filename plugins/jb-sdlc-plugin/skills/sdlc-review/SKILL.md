@@ -21,8 +21,19 @@ they work, and collect everything before step 4.
 1. **Code council seats, on every track.** `sdlc.py route seat` gives the
    model, effort and `lenses`. Spawn one `sdlc-seat` per lens **in one
    message**, labelled A, B, ..., each briefed with the feature dir, the
-   base branch and its lens only: no author, no other seat. Commit the code
-   first; seats review `git diff <base>...HEAD`.
+   base branch, the two input file paths below and its lens only: no author,
+   no other seat. Commit the code first. Seats have no shell, so save their
+   inputs before spawning, in **one** Bash call (the `P=$(...)` capture is
+   lost between calls):
+   ```bash
+   P=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sdlc.py" council diff review --write)
+   umask 077; rm -f "$(dirname "$P")/review-tests.txt"; <test command> 2>&1 | tail -n 200 > "$(dirname "$P")/review-tests.txt"
+   ```
+   The first file is `review-input.diff` (`<base>...HEAD` on round 1, the
+   change since the recorded head after it) and the second is
+   `review-tests.txt`, next to it under the local ledger dir. Name both
+   paths in every seat brief; seats `Read` them. The files stay local under
+   `.git` and are overwritten each round.
 2. **Correctness, full track only.** Invoke the `code-review` skill on the
    branch at level `high` with `--max-findings all`, so every finding comes
    back in one run. Never use `max` or `ultra` unless the user asks.
@@ -52,8 +63,8 @@ they work, and collect everything before step 4.
    yes. Then run `sdlc.py reopen build --note "review fixes"`, re-spawn
    `sdlc-builder` with the list (one builder per lane when the fixes fall in
    disjoint files, as in `sdlc-build`) and re-record the build evidence.
-   Run a delta round: brief the seats with only `sdlc.py council diff
-   review` and the open must-fix list. **At most 3 rounds.** A judge
+   Run a delta round: save the inputs again (step 1) and brief the seats
+   with the two paths and the open must-fix list. **At most 3 rounds.** A judge
    `REVISE` at round 3 records `ESCALATED`: give the user the open list;
    they decide. If they accept code changed after the escalation, record it
    with `sdlc.py council override review --note "<user's words>"`.
@@ -61,11 +72,13 @@ they work, and collect everything before step 4.
    ```bash
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sdlc.py" conformance
    ```
-   It writes `conformance.md`: each AC against its test from the plan's Test plan, each changed
-   file outside `docs/sdlc/` against the plan's Changes table, and the `## Gaps`. Never write the file
-   yourself. Fix a gap in the code or the plan (a plan edit is a re-plan the user approves) and
-   regenerate. A file the plan never mentioned can be waived only with the user's words:
-   `sdlc.py conformance --accept "<user's words>"`; an AC with no test can't be waived.
+   It writes `conformance.md` (ACs against tests, changed files against the
+   plan's Changes table, and the `## Gaps`). Never write the file yourself.
+   Fix a gap in the code or the plan (a plan edit is a re-plan the user
+   approves) and regenerate. A file the plan never mentioned can be waived
+   only with the user's words: `sdlc.py conformance --accept "<user's words>"`;
+   an AC with no test can't be waived, and the words go into the committed
+   `state.json`, so they hold no private data.
 8. When the verdict is `APPROVE` (or `ESCALATED` and the user accepts), set
    `Verdict: PASS` and record it. Committing docs keeps the council verdict and conformance;
    any code change outside `docs/sdlc/` needs a new round and a new `conformance` run.

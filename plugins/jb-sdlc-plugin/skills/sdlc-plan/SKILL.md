@@ -67,8 +67,8 @@ exist to prevent, so use Claude Code's own mechanism first:
    `${CLAUDE_PLUGIN_ROOT}/references/council.md`.
    - `sdlc.py route seat` gives the model, effort and `lenses`. Spawn one
      `sdlc-seat` per lens **in one message**, labelled A, B, ... Brief each
-     with the feature dir, `plan.md` and its lens only: no author, no other
-     seat.
+     with the feature dir, `plan.md` (the seat `Read`s it; it has no shell)
+     and its lens only: no author, no other seat.
    - If every seat says APPROVE with no important finding, skip the judge.
      Otherwise spawn `sdlc-judge` (`sdlc.py route judge`) with the seat
      blocks, labelled A–D only.
@@ -76,7 +76,8 @@ exist to prevent, so use Claude Code's own mechanism first:
      `sdlc.py council record plan`. It refuses uncited findings, missing
      seats or judge, and seat runs the ledger doesn't show.
    - On `REVISE`, fix plan.md and run a delta round: brief the seats with
-     only `sdlc.py council diff plan` and the open must-fix list. At most 3
+     only the output of `sdlc.py council diff plan`, passed inline in the
+     brief, and the open must-fix list. (`--write` is for review only.) At most 3
      rounds; `ESCALATED` goes to the user with the must-fix list. If they
      fix plan.md themselves and accept it, record their decision with
      `sdlc.py council override plan --note "<user's words>"`.

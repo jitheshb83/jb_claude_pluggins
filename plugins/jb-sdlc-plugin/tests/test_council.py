@@ -34,7 +34,7 @@ class AgentsTest(Repo):
             self.assertEqual(sdlc.ROUTES["judge"][t]["agent"], "sdlc-judge")
         tools = {name: re.search(r"(?m)^tools: (.+)$", (PLUGIN / "agents" / f"{name}.md").read_text()).group(1)
                  for name in ("sdlc-seat", "sdlc-judge")}
-        self.assertEqual(tools, {"sdlc-seat": "Read, Grep, Glob, Bash", "sdlc-judge": "Read, Grep, Glob"})
+        self.assertEqual(tools, {"sdlc-seat": "Read, Grep, Glob", "sdlc-judge": "Read, Grep, Glob"})
 
 
 class FormatTest(unittest.TestCase):
@@ -63,6 +63,21 @@ class DocsTest(unittest.TestCase):
             self.assertIn("council override", doc)
         self.assertNotIn("still to come", readme.split("\n## ", 1)[0])
         self.assertIn("B: council and judge** (0.5.0, shipped)", readme)
+
+    def test_round_three_rerecord_documented(self):
+        for doc in ((PLUGIN / "references" / "council.md").read_text(), (PLUGIN / "README.md").read_text()):
+            doc = " ".join(doc.split())
+            self.assertIn("re-record round 3", doc)
+            self.assertIn("no round 4", doc)
+
+    def test_seat_input_files_documented(self):
+        seat = (PLUGIN / "agents" / "sdlc-seat.md").read_text()
+        self.assertNotIn("Bash", seat)
+        self.assertNotIn("a `command` you ran", seat)
+        for doc in ((PLUGIN / "skills" / "sdlc-review" / "SKILL.md"), (PLUGIN / "references" / "council.md")):
+            text = doc.read_text()
+            for needle in ("council diff review --write", '> "$(dirname "$P")/review-tests.txt"', "umask 077"):
+                self.assertIn(needle, text, f"{doc.name}: {needle}")
 
 
 TABLE = "| # | severity | ref | finding |\n|---|---|---|---|\n"
@@ -159,6 +174,27 @@ class RecordTest(CouncilBase):
         self.assertEqual(r.returncode, 0, r.stderr)
         v = self.state()["verdicts"]["plan"]
         self.assertEqual((v["round"], v["verdict"], v["sha256"]), (1, "APPROVE", sdlc.sha(self.d / "plan.md")))
+
+    def test_rerecord_round_three_after_approve_and_no_round_four(self):
+        rev = (seat("A", CITED, verdict="REVISE"), seat("B"), judge("REVISE", must=("- A1 app.py:1 x",)))
+        for n in (1, 2):
+            self.write_round(*rev, n=n)
+            self.assertEqual(self.record().returncode, 0)
+            self.seed(seats=2, judges=1)
+        self.rewrite("## Round 3\n\n" + seat("A") + seat("B"))
+        self.assertEqual(self.record().returncode, 0)
+        self.assertEqual(self.state()["verdicts"]["plan"]["verdict"], "APPROVE")
+        self.seed(seats=2, judges=1)
+        self.rewrite("## Round 3\n\n" + seat("A") + seat("B"))
+        self.assertEqual(self.record().returncode, 0)
+        self.rewrite("## Round 4\n\n" + seat("A") + seat("B"))
+        r = self.record()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("round 4", r.stderr)
+        self.seed(seats=2, judges=1)
+        self.rewrite("## Round 3\n\n" + "".join(rev))
+        self.assertEqual(self.record().returncode, 0)
+        self.assertEqual(self.state()["verdicts"]["plan"]["verdict"], "ESCALATED")
 
     def test_round_above_3_refused(self):
         self.write_round(seat("A"), seat("B"), n=4)
