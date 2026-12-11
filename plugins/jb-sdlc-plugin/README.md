@@ -129,7 +129,7 @@ subcommands you're most likely to see or run yourself.
 | `vault note\|log\|show\|cost` | The context vault and activity ledger. |
 | `council record\|diff\|override` | Records a council round, diffs since the last round, or records your decision after `ESCALATED`. |
 | `conformance [--accept "<your words>"]` | Writes `conformance.md`; `--accept` waives files the plan never mentioned. |
-| `pr-body [--write]` | Prints the `## Council and cost` section; `--write` puts it into `pr.md`. |
+| `pr-body [--write]` | Prints the `## Council and cost` section; `--write` puts it into an existing, non-blank `pr.md`. |
 
 ## Council and judge
 
@@ -232,7 +232,8 @@ unplanned at that moment, never an AC with no test, and it keeps your words in
 track and short head of each council, the conformance result, then tokens and
 cost per phase from the ledger (`null` where it has no figure). It never
 holds prompts, outputs, finance data or your words. `pr-body --write` puts it
-into `pr.md`, replacing an older copy, and `approve ship` refuses a `pr.md`
+into an existing `pr.md`, replacing an older copy (it refuses a missing or blank file: write the
+description first), and `approve ship` refuses a `pr.md`
 without the current council, conformance and accepted-file lines (the cost
 table isn't compared, since it changes with every agent turn).
 

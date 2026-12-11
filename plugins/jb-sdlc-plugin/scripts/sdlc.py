@@ -1170,7 +1170,7 @@ def _table_cells(ln: str) -> list[str] | None:
 def parse_acs(text: str) -> list[str]:
     ids: list[str] = []
     for ln in _section(sections(text), "acceptance criteria") or []:
-        m = re.match(r"(?:[-*]\s*)?\W*(AC\d+)\b", ln)
+        m = re.match(r"(?:(?:[-*]|\d+[.)])\s*)?\W*(AC\d+)\b", ln)
         if m and m.group(1) not in ids:
             ids.append(m.group(1))
     return ids
@@ -1179,7 +1179,7 @@ def parse_acs(text: str) -> list[str]:
 def _ac_cell_ids(cell: str) -> list[str]:
     cell = cell.replace("`", "")
     nums = {int(n) for n in re.findall(r"\bAC(\d+)\b", cell)}
-    for a, b in re.findall(r"\bAC(\d+)\s*[\u2013\u2014-]\s*(?:AC)?(\d+)\b", cell):
+    for a, b in re.findall(r"\bAC(\d+)\s*[\u2013\u2014-]\s*AC(\d+)\b", cell):
         nums.update(range(int(a), min(int(b), int(a) + 200) + 1))
     return [f"AC{n}" for n in sorted(nums)]
 
@@ -1361,9 +1361,12 @@ def cmd_pr_body(a) -> None:
         if pr_md.is_symlink():
             sys.exit(f"sdlc: {pr_md.relative_to(root)} is a symlink; replace it with a regular file first.")
         text = pr_md.read_text() if pr_md.exists() else ""
+        if not text.strip():
+            sys.exit(f"sdlc: {pr_md.relative_to(root)} is missing or blank: write the PR description first, "
+                     "then run `sdlc.py pr-body --write` to add the council and cost section.")
         pat = re.compile(rf"(?ms)^{PR_HEADING}[^\n]*\n.*?(?=^## |\Z)")
         text = pat.sub(lambda _: body + "\n\n", text, count=1) if pat.search(text) \
-            else (text.rstrip("\n") + "\n\n" if text.strip() else "") + body
+            else text.rstrip("\n") + "\n\n" + body
         pr_md.write_text(text.rstrip("\n") + "\n")
     print(body)
 
@@ -1822,7 +1825,7 @@ def main(argv: list[str] | None = None) -> None:
     cf = sub.add_parser("conformance", help="map ACs to tests and changed files to the plan; write conformance.md")
     cf.add_argument("--accept", metavar="WORDS", help="waive the files the plan never mentioned, with the user's words")
     pb = sub.add_parser("pr-body", help="print the '## Council and cost' section of the PR body")
-    pb.add_argument("--write", action="store_true", help="put it into pr.md (replace, append or create)")
+    pb.add_argument("--write", action="store_true", help="put it into pr.md (replace or append; pr.md must already hold the description)")
     rt = sub.add_parser("route", help="print {agent, model, effort, max_turns} for a role")
     rt.add_argument("role", choices=list(ROUTES))
     rt.add_argument("--track", choices=TRACKS, help="default: the active feature's track, else lite")

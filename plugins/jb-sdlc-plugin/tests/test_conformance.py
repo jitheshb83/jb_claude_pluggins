@@ -75,6 +75,8 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(sdlc.parse_acs(SPEC), ["AC1", "AC2"])
         lite = "# Plan\n## Acceptance criteria\n- **AC1**: a\n* AC3: c\nnot a bullet AC9\n## Steps\n- AC7: no\n"
         self.assertEqual(sdlc.parse_acs(lite), ["AC1", "AC3"])
+        numbered = "# Plan\n## Acceptance criteria\n1. AC2: a\n2) **AC3**: b\n10. AC4: c\nplain 5. AC9\n"
+        self.assertEqual(sdlc.parse_acs(numbered), ["AC2", "AC3", "AC4"])
 
     def test_ac1_does_not_match_ac10(self):
         tests = sdlc.parse_test_plan("## Test plan\n| AC10 | tests/a.py::t |\n")
@@ -85,6 +87,10 @@ class ParseTest(unittest.TestCase):
                 "| `AC9`, AC11 | tests/c.py::t |\n")
         self.assertEqual(sorted(sdlc.parse_test_plan(plan)),
                          ["AC11", "AC2", "AC3", "AC4", "AC6", "AC7", "AC9"])
+
+    def test_dash_range_needs_an_ac_prefixed_second_bound(self):
+        plan = "## Test plan\n| AC2 - 3 cases | tests/a.py::t |\n| AC5 - AC6 | tests/b.py::t |\n"
+        self.assertEqual(sorted(sdlc.parse_test_plan(plan)), ["AC2", "AC5", "AC6"])
 
     def test_two_and_three_column_test_plan(self):
         plan = "## Test plan\n| AC | Test | Kind |\n|---|---|---|\n| AC1 | tests/a.py::t | unit |\n| AC2 | tests/b.py::t |\n"
@@ -266,6 +272,39 @@ class GateTest(Feature):
         self.run_conformance()
         self.assertEqual(self.approve_review().returncode, 0)
 
+    def test_uncommitted_code_after_generation_refused(self):
+        s = sdlc.load(self.d / "state.json")
+        s.pop("council", None)
+        sdlc.save(s)
+        self.run_conformance()
+        (self.repo / "app.py").write_text("x = 9\n")
+        r = self.approve_review()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("regenerate", r.stderr)
+
+    def test_plan_edit_without_code_commit_refused(self):
+        for old, gap in (("| `app.py` | tweak x |\n", "unplanned: app.py"),
+                         ("| AC2 | tests/test_app.py::test_z | unit |\n", "AC2: no mapped test")):
+            with self.subTest(gap=gap):
+                (self.d / "plan.md").write_text(PLAN)
+                self.run_conformance()
+                self.assertEqual(self.approve_review().returncode, 0)
+                (self.d / "plan.md").write_text(PLAN.replace(old, ""))
+                self.set_approvals("spec", "plan", "build")
+                r = cli(self.repo, "approve", "review", check=False)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("conformance has gaps", r.stderr)
+                self.assertIn(gap, r.stderr)
+
+    def test_unavailable_base_refused_after_clean_run(self):
+        self.run_conformance()
+        s = sdlc.load(self.d / "state.json")
+        s["base"] = "nope"
+        sdlc.save(s)
+        r = self.approve_review()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("conformance can't be checked", r.stderr)
+
     def test_docs_only_commit_keeps_binding(self):
         self.run_conformance()
         self.commit(**{"docs/sdlc/note.md": "n\n"})
@@ -387,10 +426,21 @@ class PrBodyTest(Feature):
         for bad in (str(self.repo), "/Users", "sdlc-seat", "feature/", "by_agent"):
             self.assertNotIn(bad, out)
 
-    def test_write_replaces_appends_and_creates(self):
+    def test_write_refuses_missing_or_blank_pr_md(self):
         pr = self.d / "pr.md"
-        self.body("--write")
-        self.assertTrue(pr.read_text().startswith("## Council and cost\n"))
+        for blank in (None, "", "  \n\n"):
+            with self.subTest(blank=blank):
+                if blank is None:
+                    pr.unlink(missing_ok=True)
+                else:
+                    pr.write_text(blank)
+                r = cli(self.repo, "pr-body", "--write", check=False)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("write the PR description first", r.stderr)
+                self.assertEqual(pr.read_text() if pr.exists() else None, blank)
+
+    def test_write_replaces_and_appends(self):
+        pr = self.d / "pr.md"
         pr.write_text("## Summary\nDid it.\n")
         self.body("--write")
         text = pr.read_text()
@@ -421,6 +471,7 @@ class ShipGateTest(Feature):
         (self.d / "review.md").write_text("# Review\n## Verdict: PASS\n")
         self.set_approvals("spec", "plan", "build", "review")
         self.pr = self.d / "pr.md"
+        self.pr.write_text("## Summary\nDid it.\n")
         cli(self.repo, "pr-body", "--write")
 
     def ship(self):
@@ -561,6 +612,7 @@ class MergeTest(Feature):
         del s["approvals"]["ship"]
         sdlc.save(s)
         self.run_conformance()
+        (self.d / "pr.md").write_text("## Summary\nDid it.\n")
         cli(self.repo, "pr-body", "--write")
         self.lookup(side_effect=AssertionError("gh must not be called"))
         out = self.in_repo(sdlc.cmd_approve, "ship", "", None, None)
