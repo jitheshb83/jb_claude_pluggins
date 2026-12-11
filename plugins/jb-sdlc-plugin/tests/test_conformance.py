@@ -503,6 +503,23 @@ class ShipGateTest(Feature):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("pr-body --write", r.stderr)
 
+    def test_ship_refuses_skeleton_pr_md(self):
+        self.pr.write_text("## Summary\n")
+        cli(self.repo, "pr-body", "--write")
+        r = self.ship()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("pr.md has no description text outside '## Council and cost'", r.stderr)
+
+    def test_ship_accepts_bullet_after_skeleton_rule(self):
+        self.pr.write_text("## Summary\n- did it\n")
+        cli(self.repo, "pr-body", "--write")
+        self.assertEqual(self.ship().returncode, 0)
+
+    def test_ship_accepts_text_under_later_heading_skeleton_rule(self):
+        self.pr.write_text("## Summary\n\n## Notes\nsome text\n")
+        cli(self.repo, "pr-body", "--write")
+        self.assertEqual(self.ship().returncode, 0)
+
     def test_no_heading_refused(self):
         self.pr.write_text("Just words\n")
         self.assertIn("## Council and cost", self.ship().stderr)

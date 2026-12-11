@@ -1355,6 +1355,9 @@ def pr_ship_check(state: dict, text: str) -> str | None:
     stale = [ln for ln in pr_body_lines(state) if ln not in have]
     if stale:
         return "pr.md is out of date, run `sdlc.py pr-body --write`; missing:\n    " + "\n    ".join(stale)
+    rest = re.sub(rf"(?ms)^{PR_HEADING}[^\n]*\n.*?(?=^## |\Z)", "", text)
+    if not any(ln.strip() and not ln.lstrip().startswith("#") for ln in rest.splitlines()):
+        return f"pr.md has no description text outside '{PR_HEADING}': write the PR description first"
     return None
 
 
