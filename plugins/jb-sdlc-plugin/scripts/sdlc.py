@@ -1058,6 +1058,48 @@ def code_dirty(root: Path) -> bool:
     return git(root, "status", "--porcelain", "--", ".", f":!{SDLC_DIR}") != ""
 
 
+def subject_changed(root: Path, state: dict, ph: str) -> dt.datetime:
+    """When the council's subject last changed: plan.md's mtime, or the last commit touching code."""
+    if ph == "plan":
+        f = state["_dir"] / "plan.md"
+        return dt.datetime.fromtimestamp(int(f.stat().st_mtime) if f.exists() else 0).astimezone()
+    at = (git(root, "log", "-1", "--format=%cI", "HEAD", "--", ".", f":!{SDLC_DIR}")
+          or git(root, "log", "-1", "--format=%cI", "HEAD"))
+    return dt.datetime.fromisoformat(at) if at else dt.datetime.fromtimestamp(0).astimezone()
+
+
+def council_proof(root: Path, state: dict, ph: str, judged: bool) -> list[str]:
+    """The ledger must show the track's seat runs, and a judge run when judged, since the subject changed."""
+    recs = ledger_records(root, state)
+    if not recs:
+        return ["the feature's ledger is empty, so the ledger hooks aren't active: update jb-sdlc-plugin "
+                "(0.5.0 or later), restart the session and run the council again"]
+    since = subject_changed(root, state, ph)
+
+    def runs(name: str) -> int:
+        n = 0
+        for r in recs:
+            agent = str(r.get("agent") or "")
+            if r.get("kind") != "agent" or not (agent == name or agent.endswith(":" + name)):
+                continue
+            try:
+                t = dt.datetime.fromisoformat(str(r.get("ts")))
+            except ValueError:
+                continue
+            n += (t if t.tzinfo else t.astimezone()) >= since
+        return n
+    track = state.get("track", "full")
+    subject = "plan.md" if ph == "plan" else "the code"
+    errs, seats, need = [], runs("sdlc-seat"), len(LENSES[track])
+    if seats < need:
+        errs.append(f"the ledger shows {seats} sdlc-seat run(s) since {subject} last changed "
+                    f"({since.isoformat()}); the {track} track needs {need}")
+    if judged and not runs("sdlc-judge"):
+        errs.append(f"the round has a judge section but the ledger shows no sdlc-judge run since {subject} "
+                    f"last changed")
+    return errs
+
+
 # --------------------------------------------------------------------- cli
 
 
@@ -1369,6 +1411,8 @@ def cmd_council(a) -> None:
     plan = s["_dir"] / "plan.md"
     if ph == "plan" and not plan.exists():
         errs.append("plan.md is missing")
+    if rnd:
+        errs += council_proof(root, s, ph, rnd["judge"])
     if ph == "review" and code_dirty(root):
         errs.append(f"uncommitted changes outside {SDLC_DIR}: commit the code the council reviewed first")
     if errs:

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -145,6 +146,41 @@ class RecordTest(CouncilBase):
         self.write_round(*block, n=3)
         self.assertEqual(self.record().returncode, 0)
         self.assertEqual(self.state()["verdicts"]["plan"]["verdict"], "ESCALATED")
+
+
+class LedgerProofTest(CouncilBase):
+    def setUp(self):
+        super().setUp()
+        self.start()
+
+    def test_refused_without_seat_runs_after_change(self):
+        self.seed(seats=2, ts="2000-01-01T00:00:00+00:00")
+        self.write_round(seat("A"), seat("B"))
+        r = self.record()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("0 sdlc-seat run(s)", r.stderr)
+        self.seed(seats=1, agent="sdlc-seat")
+        self.assertIn("1 sdlc-seat run(s)", self.record().stderr)
+        self.seed(seats=1)
+        self.assertEqual(self.record().returncode, 0)
+        later = time.time() + 120
+        os.utime(self.d / "plan.md", (later, later))
+        self.assertIn("0 sdlc-seat run(s)", self.record().stderr)
+
+    def test_refused_when_ledger_empty(self):
+        self.write_round(seat("A"), seat("B"))
+        r = self.record()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("ledger hooks", r.stderr)
+
+    def test_judge_run_required(self):
+        self.seed(seats=2)
+        self.write_round(seat("A", CITED, verdict="REVISE"), seat("B"), judge("REVISE", must=("- A1 app.py:1 x",)))
+        r = self.record()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("sdlc-judge", r.stderr)
+        self.seed(seats=0, judges=1)
+        self.assertEqual(self.record().returncode, 0)
 
 
 if __name__ == "__main__":
