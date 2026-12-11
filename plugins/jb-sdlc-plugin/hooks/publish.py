@@ -20,6 +20,9 @@ PUSH_FLAGS = {"-u", "--set-upstream", "-q", "--quiet", "-v", "--verbose", "-n", 
 QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")  # exact only once has_shell_meta has ruled out escapes
 EXPANDS = re.compile(r"[~*?\[{#^]|(?<!\S)=")  # unquoted, the shell may turn these into other words
 EXPANDS_DIR = re.compile(r"[~*?\[{]|^=")
+EXPANDS_COMMIT = re.compile(r"[{*?\[#]|\$['\"]|(?<!\S)[~^=]")  # on quote-masked text; HEAD~1 and HEAD^ stay
+EXPANDS_MSG = ("`git commit` refused — unquoted `{ * ? [ #`, `$'…'`, a word starting with `~ ^ =` or a lone `-` "
+               "(except `-F -`) could expand into other words, such as flags. Quote them.")
 GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")  # these override -C
 
 
@@ -54,9 +57,7 @@ def other_repo(command: str, cwd: Path) -> tuple[Path, list[str]] | None:
         return None
     if words[:2] != ["git", "-C"] or words[3:4] not in (["push"], ["commit"]):
         return None
-    # e.g. {origin,--force}. A commit is not narrowed this way: unrecognised, it would run unprompted.
-    if words[3] == "push" and EXPANDS.search(QUOTED.sub("q", command)):
-        return None
+    sdlc.distrust_repo()
     name = words[2]
     target = cwd / name
     if not name or EXPANDS_DIR.search(name) or not target.is_dir():
@@ -66,6 +67,18 @@ def other_repo(command: str, cwd: Path) -> tuple[Path, list[str]] | None:
     if not root or sdlc.push_token_path(root) != sdlc.push_token_path(target):
         return None
     return root, ["git", *words[3:]]
+
+
+def commit_expands(rest: str) -> bool:
+    """True if a git commit (quote-masked text from its `git` on) has words the shell may turn into others."""
+    seg = re.split(r"[;&|\n]", rest, maxsplit=1)[0]
+    words = seg.split()
+    return bool(EXPANDS_COMMIT.search(seg)) or any(
+        w == "-" and not re.fullmatch(r"-[A-Za-z]*F|--file", prev) for prev, w in zip(["", *words], words))
+
+
+def in_target(target: Path | None) -> str:
+    return f" [repo: {target}, named by -C; any branch above is that repo's]" if target else ""
 
 
 def commit_target(command: str, cwd: Path) -> Path | None:
@@ -104,15 +117,15 @@ def ask_publish(command: str, cwd: Path) -> None:
     other = other_repo(command, cwd)
     if other:
         words = other[1]
-    if words[:2] != ["git", "push"]:
-        return
+    if words[:2] != ["git", "push"] or EXPANDS.search(QUOTED.sub("q", command)):
+        return  # e.g. {origin,--force}: the shell would push other words than shown
     root = other[0] if other else sdlc.repo_root(cwd)
     if not root:
         return
     pos = []
     for w in words[2:]:
         if w.startswith("-"):
-            if w not in PUSH_FLAGS and not (not w.startswith("--") and set(w[1:]) <= set("uqvn")):
+            if w not in PUSH_FLAGS and not re.fullmatch(r"-[uqvn]+", w):  # a lone - is a remote
                 return
         else:
             pos.append(w)
@@ -140,8 +153,7 @@ def ask_publish(command: str, cwd: Path) -> None:
         if not here:
             return
         if here != path:
-            with here.with_name(sdlc.PUSH_NOTE).open("a") as note:
-                note.write(f"{path}\n")
+            sdlc.note_push_token(here, path)
     path.write_text(json.dumps({"pushes": pushes, "expires": time.time() + sdlc.PUSH_TOKEN_TTL}))
     where = f" in {root} ({head_name(branch)})" if other else ""
     ask(f"`git push`{where} will publish {', '.join(p['ref'].removeprefix('refs/heads/') for p in pushes)} "

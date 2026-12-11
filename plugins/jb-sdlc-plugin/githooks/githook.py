@@ -50,6 +50,8 @@ def in_uv_checkouts(root: Path) -> bool:
         xdg = Path(os.environ.get("XDG_CACHE_HOME", ""))
         cache = (xdg if xdg.is_absolute() else Path.home() / ".cache") / "uv"
     checkouts = (cache / "git-v0" / "checkouts").resolve()
+    if cache.resolve() not in checkouts.parents:  # a symlinked git-v0 or checkouts leads out of the cache
+        return False
     # Refs live in the common dir, which a linked worktree or `commondir` file can place elsewhere.
     places = (str(root), sdlc.git(root, "rev-parse", "--absolute-git-dir"),
               sdlc.git(root, "rev-parse", "--git-common-dir"))

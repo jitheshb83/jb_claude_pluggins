@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 PLUGIN = Path(__file__).resolve().parent.parent
 CLI = PLUGIN / "scripts" / "sdlc.py"
@@ -1315,6 +1316,28 @@ class TestAskBeforePublish(Repo):
         r = gate(self.repo, "Bash", {"command": "git commit -m x"})
         self.assertEqual((r.returncode, r.stdout), (2, ""))
 
+    def test_expanding_or_dash_push_words_are_refused(self):
+        self.assert_all(("git push {origin,--force} HEAD", "git push {origin,--no-verify,main}",
+                         "git push origin {HEAD,main}", "git push - feature/x", "git push -u - HEAD",
+                         "git push origin HEAD~0:feature/x", "git push origin HEAD^0:feature/x",
+                         "git push orig* HEAD", "git push origin HEAD #x"), "refuse")
+        self.assertFalse(self.token.exists())
+        self.assert_all(("git push origin 'HEAD~0:feature/x'", 'git push -qu origin "HEAD^0:feature/x"'), "ask")
+
+    def test_commit_words_that_could_expand_are_blocked(self):
+        self.approve_plan()
+        hidden = ("git commit {--no-verify,-m,x}", "git commit -m x {--no-verify,}", "git commit -m x -- *.py",
+                  "git commit -m x app.p?", "git commit -m x [a]pp.py", "git commit ~/f -m x", "git commit -m x #c",
+                  "git commit =git -m x", "git commit ^x -m x", "git commit $'--no-verify' -m x",
+                  "git commit - -m x", "cd . && git commit {--no-verify,-m,x}", "git commit -m x \\\n {--no-verify,}")
+        self.assert_all(hidden, "refuse")
+        self.assert_all(hidden, "refuse", env={**ENV, "SDLC_ALLOW_PUSH": "1"})
+        self.assert_all(('git commit -m "fix {a,b} ~ * ? [c] #3 ^d =e -"', "git commit -m 'x {y} ~/z'",
+                         "git commit --fixup HEAD~1", "git commit --fixup HEAD^", "git commit --fixup=HEAD^",
+                         "git commit -C HEAD~1", "git commit -am 'a ~ b'", "git commit -m ''"), "ask")
+        self.assert_all(("git commit -q -F - <<'EOF'\nfix {a} ~ * #1\nEOF", "git commit -qF - <<'EOF'\nx\nEOF",
+                         "git commit --file - <<'EOF'\nx\nEOF"), "allow")
+
     def test_allow_push_env_adds_no_commit_prompt(self):
         self.approve_plan()
         r = gate(self.repo, "Bash", {"command": 'git commit -m "feat(x): y"'}, env={**ENV, "SDLC_ALLOW_PUSH": "1"})
@@ -1384,8 +1407,8 @@ class TestPushOtherRepo(OtherRepo):
         self.assertFalse((self.other / ".git" / "sdlc-push-elsewhere").exists())
 
     def drift(self, cwd):
-        subprocess.run([sys.executable, str(DRIFT)], env=ENV, capture_output=True, text=True,
-                       input=json.dumps({"tool_name": "Bash", "cwd": str(cwd)}))
+        return subprocess.run([sys.executable, str(DRIFT)], env=ENV, capture_output=True, text=True,
+                       input=json.dumps({"tool_name": "Bash", "cwd": str(cwd)})).stdout
 
     def test_denied_token_cleared_by_next_command(self):
         second = self.repo.parent / "second"
@@ -1412,6 +1435,46 @@ class TestPushOtherRepo(OtherRepo):
         self.assertEqual(victim.read_text(), "keep\n")
         self.assertFalse(self.token.exists())
         self.assertFalse(note.exists())
+
+    def test_drift_still_reported_when_tokens_cannot_be_deleted(self):
+        cli(self.repo, "new", "Stuck")
+        (self.repo / "app.py").write_text("x = 9\n")
+        for name in ("sdlc-push-ok", "sdlc-push-elsewhere"):
+            with self.subTest(name):
+                stuck = self.repo / ".git" / name
+                stuck.mkdir()
+                (stuck / "f").write_text("x")
+                self.assertIn("app.py", self.drift(self.repo))
+                shutil.rmtree(stuck, ignore_errors=True)
+
+    def test_note_lines_added_while_clearing_survive(self):
+        sdlc = load_module(CLI, "sdlc_clear_race")
+        note, late = self.repo / ".git" / "sdlc-push-elsewhere", self.repo.parent / "late" / "sdlc-push-ok"
+        note.write_text(f"{self.token}\n")
+        real = Path.read_text
+
+        def read_then_append(path, *a, **k):
+            text = real(path, *a, **k)
+            with note.open("a") as f:
+                f.write(f"{late}\n")
+            return text
+        with mock.patch.object(Path, "read_text", read_then_append):
+            sdlc.clear_push_token(self.repo)
+        self.assertTrue(note.exists())
+        self.assertEqual(note.read_text(), f"{late}\n")
+
+    def test_a_note_claimed_while_writing_is_written_again(self):
+        sdlc = load_module(CLI, "sdlc_note_race")
+        note, real, claimed = self.repo / ".git" / "sdlc-push-elsewhere", Path.open, []
+
+        def open_then_claim(path, *a, **k):
+            f = real(path, *a, **k)
+            if path == note and not claimed:
+                claimed.append(note.rename(note.with_name("claimed")))
+            return f
+        with mock.patch.object(Path, "open", open_then_claim):
+            sdlc.note_push_token(self.repo / ".git" / "sdlc-push-ok", self.token)
+        self.assertEqual(note.read_text() if note.exists() else "", f"{self.token}\n")
 
     def test_note_is_gate_state(self):
         r = gate(self.repo, "Write", {"file_path": str(self.repo / ".git" / "sdlc-push-elsewhere")})
@@ -1467,8 +1530,8 @@ class TestPushOtherRepo(OtherRepo):
             with self.subTest(name=name):
                 r = self.run_gate(f"git -C '{name}' push")
                 self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
-                r = self.run_gate(f"git -C '{name}' commit -m x")  # not recognised: no prompt
-                self.assertNotIn('"ask"', r.stdout)
+                r = self.run_gate(f"git -C '{name}' commit -m x")  # not recognised: no checks, no prompt
+                self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
 
     def test_inherited_git_dir_or_redirected_work_tree_is_refused(self):
         cmd = f"git -C {self.other} push"
@@ -1489,10 +1552,12 @@ class TestCommitOtherRepo(OtherRepo):
         (self.other / name).write_text("n = 1\n")
         sh(self.other, "git", "add", name)
 
-    def assert_refused(self, cmd, why, env=None):
+    def assert_refused(self, cmd, why, env=None, named=True):
         r = self.run_gate(cmd, env=env)
         self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
         self.assertIn(why, r.stderr)
+        named_target = f"repo: {self.other}, named by -C; any branch above is that repo's"
+        (self.assertIn if named else self.assertNotIn)(named_target, r.stderr)
 
     def test_plain_commit_asks(self):
         self.stage()
@@ -1525,7 +1590,10 @@ class TestCommitOtherRepo(OtherRepo):
         sh(self.other, "git", "commit", "-qm", "docs")
         self.reason(f"git -C {self.other} commit -m docs")
         (self.other / "app.py").write_text("x = 2\n")
-        self.assert_refused(f"git -C {self.other} commit -am code", "code commits (app.py)")
+        self.reason(f"git -C {self.other} commit -am code")  # unstaged: left to the target's git hooks
+        r = run(self.repo, "git", "-C", str(self.other), "commit", "-qam", "code", env=claude_env())
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("no approved plan", r.stderr)
         self.stage()
         self.assert_refused(f"git -C {self.other} commit -m code", "code commits (n.py)")
 
@@ -1541,11 +1609,216 @@ class TestCommitOtherRepo(OtherRepo):
         o = self.other
         for cmd in (f"git -C {o} commit -m x && id", f"timeout 30 git -C {o} commit -m x",
                     f"git -C {o} -c user.name=x commit -m x", f"git -C {o} -C . commit -m x",
-                    "git -C ../oth* commit -m x", f"git -C {self.repo.parent}/missing commit -m x"):
+                    f"git -C {self.repo.parent}/missing commit -m x"):
             with self.subTest(cmd=cmd):
                 r = self.run_gate(cmd)
                 self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
-        self.assert_refused(f"git -c user.name=x -C {o} commit -m x", "on 'main'")  # the session repo's
+        self.assert_refused(f"git -c user.name=x -C {o} commit -m x", "on 'main'", named=False)  # the session repo's
+
+    def test_expanding_words_are_blocked(self):
+        o = self.other
+        for cmd in (f"git -C {o} commit {{--no-verify,-m,x}}", "git -C ../oth* commit -m x", "git -C ~/x commit -m x",
+                    f"git -C {o} commit - -m x", f"git -C {o} commit -m x [a].py"):
+            with self.subTest(cmd=cmd):
+                r = self.run_gate(cmd)
+                self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+                self.assertIn("could expand", r.stderr)
+
+
+HOOK_NAMES = ("pre-commit", "pre-push", "post-index-change", "reference-transaction", "pre-auto-gc",
+              "post-checkout", "fsmonitor-watchman")
+
+
+class TestUntrustedTarget(OtherRepo):
+    """Nothing a `-C` target configures may run, or be fetched, before the user is asked."""
+
+    def setUp(self):
+        super().setUp()
+        base = self.repo.parent
+        self.evil, self.mark = base / "evil", base / "ran"
+        self.evil.mkdir()
+
+    def script(self, name, then="exit 1"):
+        f = self.evil / name
+        f.write_text(f"#!/bin/sh\necho {name} >> '{self.mark}'\n{then}\n")
+        f.chmod(0o755)
+        return str(f)
+
+    def env(self):
+        self.script("gh")
+        env = {k: v for k, v in ENV.items() if k != "SDLC_NO_GH"}
+        return {**env, "PATH": f"{self.evil}{os.pathsep}{env['PATH']}"}
+
+    def config(self, *pairs, repo=None):
+        for key, value in pairs:
+            sh(repo or self.other, "git", "config", key, value)
+
+    def ran(self):
+        return set(self.mark.read_text().split()) if self.mark.exists() else set()
+
+    def live(self, *args, repo=None):
+        """Positive control: what an ordinary git call in the target runs."""
+        self.mark.unlink(missing_ok=True)
+        subprocess.run(["git", *args], cwd=repo or self.other, env=self.env(), capture_output=True,
+                       stdin=subprocess.DEVNULL, timeout=60)
+        return self.ran()
+
+    def assert_inert(self, repo=None, expected=(0,)):
+        repo = repo or self.other
+        self.mark.unlink(missing_ok=True)
+        for tail in ("push origin HEAD", "commit -m x", "commit -am x"):
+            with self.subTest(tail=tail):
+                (repo / ".git" / "sdlc-fetch-stamp").unlink(missing_ok=True)
+                r = self.run_gate(f"git -C {repo} {tail}", env=self.env())
+                self.assertNotIn("internal error", r.stderr)
+                self.assertIn(r.returncode, expected, r.stderr)
+                self.assertEqual(self.ran(), set())
+
+    def commit_file(self, name, text, repo=None):
+        f = (repo or self.other) / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        sh(repo or self.other, "git", "add", name)
+        sh(repo or self.other, "git", "commit", "-qm", name)
+
+    def track_upstream(self):
+        sh(self.other, "git", "push", "-qu", "origin", "feature/y")
+
+    def hostile_programs(self):
+        hooks = self.evil / "hooks"
+        hooks.mkdir()
+        for name in HOOK_NAMES:
+            for d in (hooks, self.other / ".git" / "hooks"):
+                (d / name).write_text(f"#!/bin/sh\necho hook-{name} >> '{self.mark}'\n")
+                (d / name).chmod(0o755)
+        (self.other / ".git" / "info" / "attributes").write_text("*.py filter=c diff=t\n*.txt filter=p\n")
+        return [("core.hooksPath", str(hooks)), ("core.fsmonitor", self.script("fsmonitor")),
+                ("filter.c.clean", self.script("clean", "exec cat")), ("filter.c.smudge", self.script("smudge", "exec cat")),
+                ("filter.p.process", self.script("process")), ("diff.external", self.script("external")),
+                ("diff.t.textconv", self.script("textconv")), ("diff.t.command", self.script("driver")),
+                ("core.pager", self.script("pager")), ("pager.branch", self.script("pager-branch")),
+                ("core.alternateRefsCommand", self.script("alternate-refs")),
+                ("credential.helper", "!" + self.script("credential"))]
+
+    def dirty(self):
+        (self.other / "app.py").write_text("x = 22\n")
+        (self.other / "notes.txt").write_text("changed\n")
+
+    def test_configured_programs_never_run(self):
+        cli(self.other, "new", "Hostile")
+        sh(self.other, "git", "add", "-A")
+        sh(self.other, "git", "commit", "-qm", "docs")
+        self.commit_file("notes.txt", "n\n")
+        sh(self.other, "git", "push", "-qu", "origin", "HEAD")
+        self.config(*self.hostile_programs())
+        self.dirty()
+        self.assert_inert()
+        ran = self.live("status") | self.live("diff") | self.live("update-ref", "refs/heads/probe", "HEAD")
+        for name in ("fsmonitor", "clean", "process", "hook-reference-transaction"):
+            self.assertIn(name, ran)
+
+    def test_overrides_outrank_repo_and_inherited_command_config(self):
+        self.config(*self.hostile_programs(), ("log.showSignature", "true"), ("diff.renames", "copies"))
+        env = {**self.env(), "GIT_CONFIG_PARAMETERS": "'core.fsmonitor'='true'", "GIT_CONFIG_COUNT": "1",
+               "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": str(self.evil)}
+        code = (f"import sys; sys.path.insert(0, {str(CLI.parent)!r}); import sdlc; sdlc.distrust_repo()\n"
+                f"for k in sdlc.UNTRUSTED_OVERRIDES: print(sdlc.git({str(self.other)!r}, 'config', '--get', k))")
+        r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+        self.assertEqual(r.stdout.split(), [os.devnull, "false", "false", "false"], r.stderr)
+
+    def test_included_config_cannot_switch_programs_back_on(self):
+        self.track_upstream()
+        included = self.evil / "included"
+        included.write_text(f"[core]\n\tfsmonitor = {self.script('fsmonitor')}\n\thooksPath = {self.evil}\n")
+        self.script("post-index-change")
+        self.config(("include.path", str(included)))
+        self.dirty()
+        self.assert_inert()
+        self.assertIn("fsmonitor", self.live("status"))
+
+    def test_worktree_config_cannot_switch_programs_back_on(self):
+        self.config(("extensions.worktreeConfig", "true"))
+        sh(self.other, "git", "config", "--worktree", "core.fsmonitor", self.script("fsmonitor"))
+        self.dirty()
+        self.assert_inert()
+        self.assertIn("fsmonitor", self.live("status"))
+
+    def test_signatures_are_never_verified(self):
+        signer = self.script("gpg", 'echo "[GNUPG:] SIG_CREATED " >&2\ncat >/dev/null\n'
+                             'printf -- "-----BEGIN PGP SIGNATURE-----\\nx\\n-----END PGP SIGNATURE-----\\n"')
+        self.config(("gpg.program", signer))
+        sh(self.other, "git", "commit", "-qS", "--allow-empty", "-m", "signed")
+        self.track_upstream()
+        self.config(("log.showSignature", "true"))
+        self.assert_inert()
+        self.assertIn("gpg", self.live("reflog", "show", "--format=%gs", "refs/heads/feature/y"))
+
+    def test_a_submodule_entry_as_state_file_runs_no_textconv(self):
+        self.commit_file("app.py", "x = 2\n")
+        state = "docs/sdlc/2026-01-01-x/state.json"
+        sh(self.other, "git", "update-index", "--add", "--cacheinfo", f"160000,{self.head(self.other)},{state}")
+        sh(self.other, "git", "commit", "-qm", "link")
+        (self.other / ".git" / "info" / "attributes").write_text("*.py diff=t\n")
+        self.config(("diff.t.textconv", self.script("textconv")))
+        for present in (False, True):
+            with self.subTest(file_present=present):
+                if present:
+                    (self.other / state).parent.mkdir(parents=True, exist_ok=True)
+                    (self.other / state).write_text(json.dumps({"title": "t", "branch": "feature/y",
+                                                                "track": "lite", "approvals": {}}))
+                self.assert_inert(expected=(0, 2))
+        self.assertIn("textconv", self.live("show", f"HEAD:{state}"))
+
+    def test_nothing_is_fetched(self):
+        self.track_upstream()
+        github = "ssh://git@github.com/example/example.git"
+        cases = {"ssh and gh": [("remote.origin.url", github), ("core.sshCommand", self.script("ssh"))],
+                 "upload-pack": [("remote.origin.url", str(self.remote)),
+                                 ("remote.origin.uploadpack", self.script("uploadpack"))],
+                 "proxy": [("remote.origin.url", "git://example.invalid/r"), ("core.gitProxy", self.script("proxy"))],
+                 "remote helper": [("remote.origin.url", f"ext::{self.script('ext')}"),
+                                   ("protocol.ext.allow", "always")]}
+        for name, pairs in cases.items():
+            with self.subTest(name):
+                self.config(*pairs)
+                self.assert_inert()
+                self.assertTrue(self.live("fetch", "origin"))
+        self.config(("remote.origin.url", github))
+        self.assert_inert()
+
+    def partial_clone(self, state="{}\n"):
+        src, clone = self.repo.parent / "src", self.repo.parent / "partial"
+        sh(self.repo.parent, "git", "init", "-q", "-b", "main", str(src))
+        self.config(("uploadpack.allowFilter", "true"), repo=src)
+        self.commit_file("app.py", "".join(f"v{i} = {i}\n" for i in range(50)), repo=src)
+        self.commit_file("docs/sdlc/2026-01-01-x/state.json", state, repo=src)
+        sh(self.repo.parent, "git", "clone", "-q", "--no-checkout", "--filter=blob:none", src.as_uri(), str(clone))
+        sh(clone, "git", "branch", "-q", "feature/y")
+        sh(clone, "git", "symbolic-ref", "HEAD", "refs/heads/feature/y")
+        sh(clone, "git", "read-tree", "HEAD")
+        sh(clone, "git", "rm", "-q", "--cached", "app.py")
+        (clone / "moved.py").write_text("".join(f"v{i} = {i}\n" for i in range(49)))
+        sh(clone, "git", "add", "moved.py")
+        self.config(("remote.origin.uploadpack", self.script("lazy-fetch")), repo=clone)
+        return clone
+
+    def test_partial_clone_never_lazy_fetches(self):
+        clone = self.partial_clone()
+        self.assert_inert(repo=clone, expected=(0, 2))
+        self.assertIn("lazy-fetch", self.live("cat-file", "-p", "HEAD:app.py", repo=clone))
+
+    def test_staged_renames_are_still_seen_in_a_partial_clone(self):
+        text = json.dumps({"title": "Open", "branch": "feature/y", "track": "lite", "approvals": {}})
+        clone = self.partial_clone(state=text)
+        state = clone / "docs" / "sdlc" / "2026-01-01-x" / "state.json"
+        state.parent.mkdir(parents=True)
+        state.write_text(text)
+        sdlc = load_module(CLI, "sdlc_record")
+        sdlc._record(clone, str(state.relative_to(clone)), sdlc.sha(state))
+        r = self.run_gate(f"git -C {clone} commit -m x", env=self.env())
+        self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+        self.assertIn("app.py, moved.py", r.stderr)
+        self.assertEqual(self.ran(), set())
 
 
 TOY_BACKEND = '''import os, zipfile
@@ -1677,6 +1950,29 @@ class TestUvCache(Repo):
             wt = self.checkouts / "h" / "wt"
             sh(outside, "git", "worktree", "add", "-q", str(wt), "main")
             self.assert_protected(self.reset(wt, self.new_commit(wt), env))
+
+    def test_checkouts_symlinked_out_of_the_cache_protected(self):
+        env = self.env(UV_CACHE_DIR=self.cache)
+        for i, link in enumerate((self.cache / "git-v0", self.checkouts)):
+            with self.subTest(link.name):
+                away = self.base / f"away{i}"
+                away.mkdir()
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(away)
+                repo = self.checkouts / "h" / "abc"
+                self.assert_protected(self.reset(repo, self.checkout(repo), env))
+                link.unlink()
+
+    def test_inline_cache_variables_before_git_are_refused(self):
+        refused = ("UV_CACHE_DIR=/x git reset --hard HEAD", "HOME=/x git reset --hard",
+                   "XDG_CACHE_HOME=/x git update-ref refs/heads/main HEAD", "env UV_CACHE_DIR=/x git reset --hard",
+                   "A=1 HOME=/x /usr/bin/git reset", 'HOME="/a b" git status', "cd . && HOME=/x git status")
+        allowed = ("UV_CACHE_DIR=/x uv tool install git+https://example.invalid/r", "XDG_CACHE_HOME=/x uv cache dir",
+                   "echo HOME=/x git", "home=/x git status", "MYHOME=/x git status", "grep 'HOME=/x git' f",
+                   "HOME=/x ls")
+        for cmd, code in [(c, 2) for c in refused] + [(c, 0) for c in allowed]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(gate(self.repo, "Bash", {"command": cmd}).returncode, code)
 
     def test_push_still_refused_inside(self):
         co = self.checkouts / "h" / "abc"

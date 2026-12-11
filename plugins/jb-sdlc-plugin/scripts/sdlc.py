@@ -44,6 +44,23 @@ def git(cwd: Path | str, *args: str, timeout: float = 5, env: dict | None = None
     return out.stdout.strip() if out.returncode == 0 else None
 
 
+# For judging a repo the user hasn't confirmed: its config must not get a program run.
+# diff.renames: rename detection reads blobs, which a partial clone may not have.
+UNTRUSTED_OVERRIDES = {"core.hooksPath": os.devnull, "core.fsmonitor": "false",
+                       "log.showSignature": "false", "diff.renames": "false"}
+
+
+def distrust_repo() -> None:
+    """Harden every later git call of this process: no hooks, fsmonitor, gpg, fetch of any kind or gh."""
+    n = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+    for i, (key, value) in enumerate(UNTRUSTED_OVERRIDES.items(), n):
+        os.environ.update({f"GIT_CONFIG_KEY_{i}": key, f"GIT_CONFIG_VALUE_{i}": value})
+    os.environ.pop("GIT_CONFIG_PARAMETERS", None)  # would outrank the overrides
+    # An empty GIT_ALLOW_PROTOCOL refuses every transport, also where GIT_NO_LAZY_FETCH is unknown.
+    os.environ.update(GIT_CONFIG_COUNT=str(n + len(UNTRUSTED_OVERRIDES)), GIT_NO_LAZY_FETCH="1",
+                      GIT_ALLOW_PROTOCOL="", SDLC_NO_FETCH="1", SDLC_NO_GH="1")
+
+
 def repo_root(path: Path | str) -> Path | None:
     p = Path(path)
     while not p.exists() and p != p.parent:
@@ -81,23 +98,36 @@ def push_token_path(root: Path) -> Path | None:
     return Path(gd) / PUSH_TOKEN if gd else None
 
 
+def note_push_token(here: Path, token: Path) -> None:
+    """Record, next to the session repo's token `here`, a token written into another repo."""
+    note = here.with_name(PUSH_NOTE)
+    for _ in range(3):  # clear_push_token may claim the note between our open and write: write it again
+        with note.open("a") as f:
+            f.write(f"{token}\n")
+            f.flush()
+            try:
+                if note.stat().st_ino == os.fstat(f.fileno()).st_ino:
+                    return
+            except OSError:
+                pass
+
+
 def clear_push_token(root: Path) -> None:
     p = push_token_path(root)
     if not p:
         return
-    p.unlink(missing_ok=True)
     note = p.with_name(PUSH_NOTE)
+    claimed, noted = note.with_name(f"{PUSH_NOTE}.{os.getpid()}"), []
     try:
-        noted = note.read_text().splitlines()
+        note.rename(claimed)  # lines appended from now on land in a new note, for the next call
+        noted = [n for n in map(Path, claimed.read_text().splitlines()) if n.is_absolute() and n.name == PUSH_TOKEN]
     except (OSError, ValueError):
-        noted = []
-    for other in map(Path, noted):
-        if other.is_absolute() and other.name == PUSH_TOKEN:
-            try:
-                other.unlink(missing_ok=True)
-            except OSError:
-                pass  # it still expires; the other tokens and the drift check must go on
-    note.unlink(missing_ok=True)
+        pass
+    for f in (p, *noted, claimed):
+        try:
+            f.unlink(missing_ok=True)
+        except OSError:
+            pass  # a token still expires; the others and the drift check must go on
 
 
 def _base_ref(root: Path, base: str) -> str | None:
@@ -533,7 +563,8 @@ def _tampered(state_file: Path) -> bool:
     have = sha(state_file)
     if have == want:
         return False
-    committed = subprocess.run(["git", "-C", str(root), "show", f"HEAD:{rel}"], capture_output=True)
+    # cat-file, not show: a submodule entry at this path would make show run textconv on its commit.
+    committed = subprocess.run(["git", "-C", str(root), "cat-file", "blob", f"HEAD:{rel}"], capture_output=True)
     if committed.returncode == 0 and hashlib.sha256(committed.stdout).hexdigest() == have:
         _record(root, rel, have)  # the committed copy (checkout, merge, fresh clone) is trusted
         return False
@@ -621,7 +652,7 @@ def _deleted_feature(root: Path, branch: str) -> dict | None:
         if not rel.endswith("/state.json") or (root / rel).exists():
             continue
         try:
-            s = json.loads(git(root, "show", f"HEAD:{rel}") or "")
+            s = json.loads(git(root, "cat-file", "blob", f"HEAD:{rel}") or "")
         except ValueError:
             continue
         parent = str(Path(rel).parent)
