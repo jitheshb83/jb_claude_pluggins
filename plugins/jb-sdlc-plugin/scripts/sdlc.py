@@ -533,6 +533,31 @@ RATIONALE = "rationale: "
 VAULT_FILES = {"context": "# Context\n", "decisions": "# Decisions\n", "progress": "# Progress\n"}
 
 
+def ledger_dir(root: Path, state: dict) -> Path | None:
+    """Local-only activity ledger: in the git dir, so raw records are never committed."""
+    gd = git(root, "rev-parse", "--git-common-dir")
+    return (root / gd / "sdlc-vault" / state["_dir"].name) if gd else None
+
+
+def append_activity(root: Path, state: dict, record: dict) -> None:
+    d = ledger_dir(root, state)
+    if d:
+        d.mkdir(parents=True, exist_ok=True)
+        with (d / "activity.jsonl").open("a") as f:
+            f.write(json.dumps(record) + "\n")
+
+
+def scaffold_vault(root: Path, state: dict) -> None:
+    v = state["_dir"] / "vault"
+    v.mkdir(exist_ok=True)
+    for kind, head in VAULT_FILES.items():
+        if not (v / f"{kind}.md").exists():
+            (v / f"{kind}.md").write_text(head)
+    d = ledger_dir(root, state)
+    if d:
+        d.mkdir(parents=True, exist_ok=True)
+
+
 def vault_note(state: dict, kind: str, text: str) -> Path:
     """Append a timestamped bullet to vault/<kind>.md, creating the vault for older features."""
     v = state["_dir"] / "vault"
@@ -874,6 +899,7 @@ def cmd_new(a) -> None:
              "history": [{"at": now(), "event": "created"}, {"at": now(), "event": f"{RATIONALE}{why}"}],
              "_dir": d}
     save(state)
+    scaffold_vault(root, state)
     vault_note(state, "progress", f"track {a.track}: {why}")
     save_baseline(root, state)
     set_registry(root, branch, str(d.relative_to(root)))
@@ -1067,6 +1093,21 @@ def cmd_abandon(a) -> None:
     print(f"abandoned the SDLC feature on '{branch}'")
 
 
+def cmd_vault(a) -> None:
+    root = _root_or_die()
+    s = _feature_or_die(root)
+    if a.action == "note":
+        print(vault_note(s, a.kind, a.text).relative_to(root))
+    elif a.action == "log":
+        append_activity(root, s, {"ts": now(), "kind": "event", "phase": phase(s),
+                                  "event": " ".join(a.event.split())[:200]})
+    else:
+        for kind in VAULT_FILES:
+            f = s["_dir"] / "vault" / f"{kind}.md"
+            if f.exists():
+                print(f.read_text().rstrip())
+
+
 def cmd_check_branch(a) -> None:
     root = _root_or_die()
     s = active_feature(root)
@@ -1106,10 +1147,17 @@ def main(argv: list[str] | None = None) -> None:
     cd.add_argument("files", nargs="*")
     cb = sub.add_parser("check-branch", help="exit non-zero if this branch is stale/base")
     cb.add_argument("--base")
+    v = sub.add_parser("vault", help="the feature's context vault and activity ledger")
+    vs = v.add_subparsers(dest="action", required=True)
+    vn = vs.add_parser("note", help="append a timestamped bullet to vault/<kind>.md")
+    vn.add_argument("kind", choices=list(VAULT_FILES))
+    vn.add_argument("text")
+    vs.add_parser("log", help="append an event to the local activity ledger").add_argument("event")
+    vs.add_parser("show", help="print the vault notes")
     a = p.parse_args(argv)
     {"new": cmd_new, "status": cmd_status, "approve": cmd_approve,
      "reopen": cmd_reopen, "track": cmd_track, "revert-drift": cmd_revert_drift, "abandon": cmd_abandon,
-     "check-diagrams": cmd_check_diagrams, "check-branch": cmd_check_branch}[a.cmd](a)
+     "check-diagrams": cmd_check_diagrams, "check-branch": cmd_check_branch, "vault": cmd_vault}[a.cmd](a)
 
 
 if __name__ == "__main__":

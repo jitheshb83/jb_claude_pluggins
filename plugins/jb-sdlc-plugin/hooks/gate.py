@@ -6,7 +6,7 @@ session's git hooks (push, commit, base-branch moves), drift detection after eve
 state-integrity checks. This gate only adds what those can't see before a tool runs:
 
 Edit/Write/MultiEdit/NotebookEdit
-  docs/sdlc/*/state.json        -> always refused; only sdlc.py writes approvals
+  docs/sdlc/*/state.json, docs/sdlc/*/vault/**, .git/sdlc-*/** -> always refused; only sdlc.py writes them
   code outside docs/sdlc        -> refused until the branch's spec+plan are approved
 Bash (pattern checks, not a shell parser; a plain `git -C <dir> push|commit` is judged on <dir>)
   git push (plain, not forced, not to main/master), gh pr create|new, gh release create|new
@@ -118,8 +118,8 @@ def mask_quotes(text: str) -> str:
 
 def path_block(path: Path) -> str | None:
     """Why an Edit/Write to `path` must be refused, or None."""
-    if ".git" in path.parts and path.name.startswith("sdlc-"):
-        return f"{path.name} is SDLC gate state in the git dir; only sdlc.py writes it."
+    if ".git" in path.parts and (path.name.startswith("sdlc-") or "sdlc-vault" in path.parts):
+        return f"{path.name} is SDLC gate state in the git dir; only sdlc.py (and `sdlc.py vault log`) writes it."
     root = sdlc.repo_root(path)
     if not root:
         return None
@@ -128,8 +128,8 @@ def path_block(path: Path) -> str | None:
     except ValueError:
         return None
     in_sdlc = [p.casefold() for p in rel.parts[:2]] == [p.casefold() for p in sdlc.SDLC_DIR.parts]
-    if in_sdlc and rel.name.casefold() == "state.json":
-        return (f"{rel} records approvals and is written only by `sdlc.py approve`. "
+    if in_sdlc and (rel.name.casefold() == "state.json" or [p.casefold() for p in rel.parts[3:4]] == ["vault"]):
+        return (f"{rel} is written only by `sdlc.py approve` (state) or `sdlc.py vault note` (vault). "
                 f"Approvals come from the user, never from editing state.")
     feat = sdlc.active_feature(root)
     if feat and in_sdlc and rel.name.casefold() in ("plan.md", "spec.md") \
@@ -235,10 +235,8 @@ def main() -> None:
         gate_bash(inp.get("command", ""), cwd)
     elif tool in EDIT_TOOLS:
         fp = inp.get("file_path") or inp.get("notebook_path")
-        if fp:
-            reason = path_block((cwd / os.path.expanduser(fp)).resolve())
-            if reason:
-                block(reason)
+        if fp and (reason := path_block((cwd / os.path.expanduser(fp)).resolve())):
+            block(reason)
 
 
 if __name__ == "__main__":

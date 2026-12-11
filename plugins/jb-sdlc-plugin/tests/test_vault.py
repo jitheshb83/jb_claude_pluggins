@@ -1,9 +1,10 @@
 """Vault, ledger, routing and budget tests. Transcripts here are synthetic fixtures."""
 import json
+import shutil
 import sys
 import unittest
 
-from test_sdlc import CLI, PLUGIN, Repo, cli, sh
+from test_sdlc import CLI, PLUGIN, Repo, cli, gate, sh
 
 sys.path.insert(0, str(PLUGIN / "scripts"))
 import sdlc  # noqa: E402
@@ -39,6 +40,40 @@ class WhyTest(Repo):
         st = self.status()
         self.assertIsNone(st["rationale"])
         self.assertTrue(any("rationale" in f for f in st["flags"]))
+
+
+class VaultTest(Repo):
+    def setUp(self):
+        super().setUp()
+        cli(self.repo, "new", "Thing")
+        self.d = self.feature_dir()
+        self.ledger = self.repo / ".git" / "sdlc-vault" / self.d.name
+
+    def test_new_scaffolds_vault(self):
+        for kind in ("context", "decisions", "progress"):
+            self.assertTrue((self.d / "vault" / f"{kind}.md").is_file(), kind)
+        self.assertTrue(self.ledger.is_dir())
+
+    def test_note_appends_bullet(self):
+        cli(self.repo, "vault", "note", "decisions", "currency? -> NOK only")
+        lines = (self.d / "vault" / "decisions.md").read_text().splitlines()
+        self.assertRegex(lines[-1], r"^- \d{4}-\d\d-\d\dT\S+ currency\? -> NOK only$")
+        self.assertNotEqual(cli(self.repo, "vault", "note", "secrets", "x", check=False).returncode, 0)
+        cli(self.repo, "vault", "log", "build started")
+        rec = json.loads((self.ledger / "activity.jsonl").read_text().splitlines()[-1])
+        self.assertEqual((rec["kind"], rec["event"], rec["phase"]), ("event", "build started", "plan"))
+        self.assertIn("currency? -> NOK only", cli(self.repo, "vault", "show").stdout)
+
+    def test_note_creates_vault_for_legacy_feature(self):
+        shutil.rmtree(self.d / "vault")
+        cli(self.repo, "vault", "note", "context", "scout: app.py:1 holds x")
+        self.assertIn("app.py:1 holds x", (self.d / "vault" / "context.md").read_text())
+
+    def test_gate_refuses_vault_edit(self):
+        for p in (self.d / "vault" / "progress.md", self.ledger / "activity.jsonl"):
+            r = gate(self.repo, "Write", {"file_path": str(p), "content": "x"})
+            self.assertEqual(r.returncode, 2, p)
+            self.assertIn("sdlc.py vault", r.stderr)
 
 
 if __name__ == "__main__":
