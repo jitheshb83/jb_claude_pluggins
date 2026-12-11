@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import unittest
 from unittest import mock
@@ -665,6 +666,116 @@ class MergeTest(Feature):
         feats = self.in_repo(sdlc.cmd_status)["features"]
         self.assertEqual([f["merge"] for f in feats], ["awaiting"])
         mocked.assert_called_once()
+
+    def cache_file(self):
+        return self.repo / ".git" / "sdlc-merge-cache.json"
+
+    def clock(self, now):
+        patcher = mock.patch.object(sdlc, "_merge_clock", return_value=now)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def test_merge_cache_second_status_makes_no_gh_call(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        before = (self.d / "state.json").read_text()
+        mocked = self.lookup(return_value=[])
+        for _ in range(2):
+            self.assertEqual([f["merge"] for f in self.in_repo(sdlc.cmd_status)["features"]], ["awaiting"])
+        mocked.assert_called_once()
+        self.assertEqual((self.d / "state.json").read_text(), before)
+
+    def test_merge_cache_merged_persists(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        clock = self.clock(1000.0)
+        mocked = self.lookup(return_value=MERGED)
+        self.assertEqual(self.merge_state(), "merged #12")
+        clock.return_value = 1000.0 + 10 ** 7
+        self.assertEqual(self.merge_state(), "merged #12")
+        mocked.assert_called_once()
+
+    def test_merge_cache_awaiting_expires_after_ttl(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        clock = self.clock(1000.0)
+        mocked = self.lookup(return_value=[{"number": 3, "state": "OPEN"}])
+        self.assertEqual(self.merge_state(), "awaiting")
+        clock.return_value = 1000.0 + sdlc.MERGE_TTL - 1
+        self.assertEqual(self.merge_state(), "awaiting")
+        self.assertEqual(mocked.call_count, 1)
+        clock.return_value = 1000.0 + sdlc.MERGE_TTL + 1
+        self.assertEqual(self.merge_state(), "awaiting")
+        self.assertEqual(mocked.call_count, 2)
+        clock.return_value = 500.0
+        self.assertEqual(self.merge_state(), "awaiting")
+        self.assertEqual(mocked.call_count, 3)
+        clock.return_value = 500.0 + 1
+        mocked.side_effect = AssertionError("gh must not be called")
+        self.merge_into_main()
+        self.assertEqual(self.merge_state(), "merged")
+
+    def test_merge_cache_unknown_not_cached(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        mocked = self.lookup(return_value=None)
+        self.assertEqual(self.merge_state(), "unknown")
+        mocked.return_value = []
+        self.assertEqual(self.merge_state(), "awaiting")
+        self.assertEqual(mocked.call_count, 2)
+
+    def test_merge_cache_no_gh_env_skips_cache(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        mocked = self.lookup(return_value=MERGED)
+        self.assertEqual(self.merge_state(), "merged #12")
+        mocked.return_value = None
+        with mock.patch.dict(os.environ, {"SDLC_NO_GH": "1"}):
+            self.assertEqual(self.merge_state(), "unknown")
+            self.merge_into_main()
+            self.assertEqual(self.merge_state(), "merged")
+
+    def test_merge_cache_key_misses(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        mocked = self.lookup(return_value=[])
+        created = mock.patch.object(sdlc, "_branch_created", return_value=100.0)
+        self.addCleanup(created.stop)
+        created = created.start()
+        self.assertEqual(self.merge_state(), "awaiting")
+        self.assertEqual(self.merge_state(), "awaiting")
+        self.assertEqual(mocked.call_count, 1)
+        created.return_value = 200.0
+        self.merge_state()
+        self.assertEqual(mocked.call_count, 2)
+        created.return_value = None
+        self.merge_state()
+        self.merge_state()
+        self.assertEqual(mocked.call_count, 4)
+        created.return_value = 200.0
+        other = self.d.with_name("other-feature")
+        shutil.copytree(self.d, other)
+        s = {**sdlc.load(self.d / "state.json"), "_dir": other}
+        sdlc.merge_state(self.repo, s)
+        self.assertEqual(mocked.call_count, 5)
+        sdlc.merge_state(self.repo, s)
+        self.assertEqual(mocked.call_count, 5)
+
+    def test_merge_cache_corrupt_file_is_a_miss(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        mocked = self.lookup(return_value=[])
+        self.merge_state()
+        key, entry = next(iter(json.loads(self.cache_file().read_text()).items()))
+        junk = ["{not json", "[]", json.dumps({key: 1}), json.dumps({key: {"state": 5, "at": 1e12}}),
+                json.dumps({key: {"state": "awaiting", "at": "x"}}), json.dumps({key: {"state": "awaiting"}}),
+                json.dumps({key: {"state": "awaiting", "at": float("nan")}}),
+                json.dumps({key: {"state": "merged #1", "at": float("inf")}}),
+                json.dumps({key: {"state": "unknown", "at": entry["at"]}})]
+        for n, text in enumerate(junk, 2):
+            self.cache_file().write_text(text)
+            self.assertEqual(self.merge_state(), "awaiting", text)
+            self.assertEqual(mocked.call_count, n, text)
+
+    def test_merge_cache_write_failure_is_not_fatal(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        self.lookup(return_value=[])
+        with mock.patch.object(sdlc.os, "replace", side_effect=OSError("disk full")):
+            self.assertEqual(self.merge_state(), "awaiting")
+        self.assertEqual(list((self.repo / ".git").glob("sdlc-merge-cache*")), [])
 
     def test_cli_status_shows_unknown_with_gh_disabled(self):
         self.commit(**{"app.py": "x = 2\n"})

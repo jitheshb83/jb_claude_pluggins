@@ -17,11 +17,14 @@ import datetime as dt
 import difflib
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from decimal import Decimal
 from pathlib import Path
 
@@ -212,6 +215,49 @@ def _merged_pr(root: Path, branch: str) -> int | None:
     return None if prs is None else pick_merged(prs, _branch_created(root, branch))
 
 
+MERGE_TTL = 120  # seconds an 'awaiting' answer is reused; 'merged #N' is kept for good
+
+
+def _merge_clock() -> float:
+    return time.time()
+
+
+def _merge_cache_read(path: Path, key: str) -> str | None:
+    try:
+        entry = json.loads(path.read_text()).get(key)
+        st, at = entry["state"], entry["at"]
+        age = _merge_clock() - at
+        if not isinstance(st, str) or isinstance(at, bool) or not isinstance(at, (int, float)) \
+                or not math.isfinite(at):
+            return None
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        return None
+    if st.startswith("merged #"):
+        return st
+    return st if st == "awaiting" and 0 <= age <= MERGE_TTL else None
+
+
+def _merge_cache_write(path: Path, key: str, st: str) -> None:
+    tmp = None
+    try:
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            data = None
+        data = data if isinstance(data, dict) else {}
+        data[key] = {"state": st, "at": _merge_clock()}
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="sdlc-merge-cache.", suffix=".tmp")
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, path)
+    except (OSError, ValueError, TypeError):
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
 def merge_state(root: Path, state: dict) -> str | None:
     """'merged', 'merged #N', 'awaiting' or 'unknown' for a shipped feature; None before ship or once abandoned."""
     if state.get("abandoned") or not approval_valid(state, "ship"):
@@ -222,11 +268,21 @@ def merge_state(root: Path, state: dict) -> str | None:
     if tip and ref and _had_own_commits(root, branch, state.get("base")) \
             and git(root, "merge-base", "--is-ancestor", tip, ref) is not None:
         return "merged"
+    created = _branch_created(root, branch) if branch else None
+    use_cache = created is not None and not os.environ.get("SDLC_NO_GH")
+    gd = git(root, "rev-parse", "--git-common-dir") if use_cache else None
+    cache = root / gd / "sdlc-merge-cache.json" if gd else None
+    key = f"{state['_dir'].name}|{branch}|{created}"
+    if cache and (hit := _merge_cache_read(cache, key)):
+        return hit
     prs = _gh_pr_lookup(root, branch, timeout=4) if branch else None
     if prs is None:
         return "unknown"
-    n = pick_merged(prs, _branch_created(root, branch))
-    return f"merged #{n}" if n else "awaiting"
+    n = pick_merged(prs, created)
+    result = f"merged #{n}" if n else "awaiting"
+    if cache:
+        _merge_cache_write(cache, key, result)
+    return result
 
 
 def _had_own_commits(root: Path, branch: str, base: str | None = None) -> bool:
