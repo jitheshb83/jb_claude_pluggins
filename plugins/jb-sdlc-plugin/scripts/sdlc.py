@@ -971,6 +971,93 @@ None
 """
 
 
+# ----------------------------------------------------------------- council
+
+COUNCIL_PHASES = ("plan", "review")
+COUNCIL_REF = "references/council.md"
+MAX_ROUNDS = 3
+_TABLE_SEP = re.compile(r"^\|[\s:|-]+\|$")
+_VERDICT = r"(?im)^\W*{} verdict\W*(approve|revise)\b"
+
+
+def _items(block: str) -> list[str]:
+    return [re.sub(r"^(?:[-*]|\d+[.)])\s*", "", ln.strip()) for ln in block.splitlines()
+            if re.search(r"\w", ln) and not NONE_LINE.match(ln.strip())]
+
+
+def _table_rows(part: str) -> list[list[str]] | None:
+    """Cells of the rows under a markdown table's |---| line; None when there is a table without one."""
+    lines = [ln.strip() for ln in part.splitlines() if ln.strip().startswith("|")]
+    sep = next((i for i, ln in enumerate(lines) if _TABLE_SEP.match(ln)), None)
+    if sep is None:
+        return None if lines else []
+    return [[c.strip() for c in ln.strip("|").split("|")] for ln in lines[sep + 1:] if not _TABLE_SEP.match(ln)]
+
+
+def parse_round(text: str, track: str) -> tuple[dict, list[str]]:
+    """Check the highest '## Round N' of a council file; returns ({round, judge, verdict}, errors)."""
+    heads = list(re.finditer(r"(?m)^## Round (\d+)[ \t]*$", text))
+    if not heads:
+        return {}, [f"no '## Round N' section: use the round template in {COUNCIL_REF}"]
+    m = max(heads, key=lambda h: int(h.group(1)))
+    n, nxt = int(m.group(1)), re.search(r"(?m)^## ", text[m.end():])
+    body = text[m.end():m.end() + nxt.start() if nxt else len(text)]
+    errs: list[str] = []
+    if n > MAX_ROUNDS:
+        errs.append(f"round {n} is above the cap of {MAX_ROUNDS}: escalate to the user instead")
+    seats, judge = {}, None
+    parts = re.split(r"(?m)^### +(.+)$", body)
+    for head, part in zip(parts[1::2], parts[2::2]):
+        sm = re.match(r"seat ([a-d])\b", head.strip(), re.I)
+        if sm:
+            seats[sm.group(1).upper()] = part
+        elif head.strip().lower().startswith("judge"):
+            judge = part
+    dropped, jv = "", None
+    if judge is not None:
+        jm = re.search(_VERDICT.format("judge"), judge)
+        jv = jm.group(1).upper() if jm else None
+        if not jv:
+            errs.append("the judge section has no 'Judge verdict: APPROVE|REVISE' line")
+        dm = re.search(r"(?im)^\W*dropped \(uncited\)", judge)
+        dropped = judge[dm.end():] if dm else ""
+        pre = judge[:dm.start()] if dm else judge
+        mm = re.search(r"(?im)^\W*must-fix\b", pre)
+        errs += [f"judge must-fix item cites no path:line or `command`: {it[:60]}"
+                 for it in _items(pre[mm.end():] if mm else "") if not EVIDENCE_REF.search(it)]
+    flagged = False
+    for label, part in sorted(seats.items()):
+        vm = re.search(_VERDICT.format("seat"), part)
+        if not vm:
+            errs.append(f"seat {label} has no 'Seat verdict: APPROVE|REVISE' line")
+        flagged |= bool(vm and vm.group(1).lower() == "revise")
+        rows = _table_rows(part)
+        if rows is None:
+            errs.append(f"seat {label}: the findings table has no |---| line")
+        for cells in rows or []:
+            if len(cells) < 4:
+                errs.append(f"seat {label}: a findings row has fewer than 4 columns: {'|'.join(cells)[:60]}")
+                continue
+            if "important" not in cells[1].lower():
+                continue
+            flagged = True
+            dropped_here = re.search(rf"\b{label}{re.escape(cells[0])}\b", dropped)
+            if not EVIDENCE_REF.search(" | ".join(cells[2:-1])) and not dropped_here:
+                errs.append(f"seat {label} finding {cells[0]} is important but cites no path:line or `command`; "
+                            f"the judge must list it under 'Dropped (uncited)'")
+    need = len(LENSES[track])
+    if len(seats) < need:
+        errs.append(f"round {n} has {len(seats)} seat(s); the {track} track needs {need} (### Seat A, B, ...)")
+    if flagged and judge is None:
+        errs.append("a seat said REVISE or raised an important finding, so the round needs a '### Judge' section")
+    verdict = "APPROVE" if jv in (None, "APPROVE") else ("ESCALATED" if n >= MAX_ROUNDS else "REVISE")
+    return {"round": n, "judge": judge is not None, "verdict": verdict}, errs
+
+
+def code_dirty(root: Path) -> bool:
+    return git(root, "status", "--porcelain", "--", ".", f":!{SDLC_DIR}") != ""
+
+
 # --------------------------------------------------------------------- cli
 
 
@@ -1047,7 +1134,7 @@ def cmd_new(a) -> None:
     else:
         (d / "plan.md").write_text(PLAN_LITE_TEMPLATE.format(title=a.title))
     state = {"title": a.title, "slug": slug, "track": a.track, "branch": branch, "base": base,
-             "created": now(), "approvals": {},
+             "created": now(), "approvals": {}, "council": True,
              "history": [{"at": now(), "event": "created"}, {"at": now(), "event": f"{RATIONALE}{why}"}],
              "_dir": d}
     save(state)
@@ -1272,6 +1359,31 @@ def cmd_route(a) -> None:
     print(json.dumps(ROUTES[a.role][track or "lite"]))
 
 
+def cmd_council(a) -> None:
+    root = _root_or_die()
+    s = _feature_or_die(root)
+    ph, f = a.phase, s["_dir"] / f"council-{a.phase}.md"
+    if not f.exists():
+        sys.exit(f"sdlc: write {f.relative_to(root)} from the round template in {COUNCIL_REF} first.")
+    rnd, errs = parse_round(f.read_text(), s.get("track", "full"))
+    plan = s["_dir"] / "plan.md"
+    if ph == "plan" and not plan.exists():
+        errs.append("plan.md is missing")
+    if ph == "review" and code_dirty(root):
+        errs.append(f"uncommitted changes outside {SDLC_DIR}: commit the code the council reviewed first")
+    if errs:
+        sys.exit("sdlc: council round not accepted:\n  " + "\n  ".join(errs))
+    entry = {"round": rnd["round"], "verdict": rnd["verdict"], "at": now()}
+    if ph == "plan":
+        entry["sha256"] = sha(plan)
+    else:
+        entry["head"] = git(root, "rev-parse", "HEAD")
+    s.setdefault("verdicts", {})[ph] = entry
+    s.setdefault("history", []).append({"at": now(), "event": f"council {ph}: {rnd['verdict']} (round {rnd['round']})"})
+    save(s)
+    print(json.dumps({"phase": ph, **entry}))
+
+
 def cmd_check_branch(a) -> None:
     root = _root_or_die()
     s = active_feature(root)
@@ -1322,11 +1434,15 @@ def main(argv: list[str] | None = None) -> None:
     rt = sub.add_parser("route", help="print {agent, model, effort, max_turns} for a role")
     rt.add_argument("role", choices=list(ROUTES))
     rt.add_argument("--track", choices=TRACKS, help="default: the active feature's track, else lite")
+    co = sub.add_parser("council", help="validate a council round and record its verdict")
+    cs = co.add_subparsers(dest="action", required=True)
+    cs.add_parser("record", help="check the latest round of council-<phase>.md and store the verdict") \
+        .add_argument("phase", choices=COUNCIL_PHASES)
     a = p.parse_args(argv)
     {"new": cmd_new, "status": cmd_status, "approve": cmd_approve,
      "reopen": cmd_reopen, "track": cmd_track, "revert-drift": cmd_revert_drift, "abandon": cmd_abandon,
      "check-diagrams": cmd_check_diagrams, "check-branch": cmd_check_branch, "vault": cmd_vault,
-     "route": cmd_route}[a.cmd](a)
+     "route": cmd_route, "council": cmd_council}[a.cmd](a)
 
 
 if __name__ == "__main__":
