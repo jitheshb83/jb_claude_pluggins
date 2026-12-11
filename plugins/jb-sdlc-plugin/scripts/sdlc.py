@@ -1288,6 +1288,64 @@ def cmd_conformance(a) -> None:
     print("Gaps: " + ("None" if not gaps else "\n  " + "\n  ".join(gaps)))
 
 
+PR_HEADING = "## Council and cost"
+
+
+def pr_body_lines(state: dict) -> list[str]:
+    """The council, conformance and accepted-deviation lines: what `approve ship` compares. Metadata only."""
+    out = []
+    for ph in COUNCIL_PHASES:
+        v = (state.get("verdicts") or {}).get(ph)
+        if isinstance(v, dict):
+            at = f"plan sha256 {str(v.get('sha256'))[:8]}" if ph == "plan" else f"head {str(v.get('head'))[:8]}"
+            out.append(f"- {ph} council: {v.get('verdict')}, round {v.get('round')}, {v.get('track')} track, {at}")
+    run = state.get("conformance_run")
+    if isinstance(run, dict):
+        gaps = _open_gaps([g for g in run.get("gaps") or [] if isinstance(g, str)], state)
+        what = f"{len(gaps)} gap(s): " + "; ".join(gaps) if gaps else "no gaps"
+        out.append(f"- conformance: {what} at head {str(run.get('head'))[:8]}")
+    else:
+        out.append("- conformance: not run")
+    if _accepted(state):
+        out.append("- accepted by user, not in the plan: " + ", ".join(sorted(_accepted(state))))
+    return out
+
+
+def pr_body(root: Path, state: dict) -> str:
+    tot = ledger_totals(root, state)
+    rows = []
+    for name, g in [*((ph, tot["by_phase"].get(ph)) for ph in PHASES), ("total", tot["total"] if tot["total"]["runs"] else None)]:
+        rows.append(f"| {name} | {g['tokens'] if g else 'null'} | {(g and g['cost_usd']) or 'null'} |")
+    return "\n".join([PR_HEADING, "", *pr_body_lines(state), "", "| Phase | Tokens | Cost USD |", "|---|---|---|",
+                      *rows])
+
+
+def pr_ship_check(state: dict, text: str) -> str | None:
+    if not re.search(rf"(?m)^{PR_HEADING}\s*$", text):
+        return f"pr.md has no '{PR_HEADING}' section: run `sdlc.py pr-body --write`"
+    have = {ln.strip() for ln in text.splitlines()}
+    stale = [ln for ln in pr_body_lines(state) if ln not in have]
+    if stale:
+        return "pr.md is out of date, run `sdlc.py pr-body --write`; missing:\n    " + "\n    ".join(stale)
+    return None
+
+
+def cmd_pr_body(a) -> None:
+    root = _root_or_die()
+    s = _feature_or_die(root)
+    body = pr_body(root, s)
+    if a.write:
+        pr_md = s["_dir"] / "pr.md"
+        if pr_md.is_symlink():
+            sys.exit(f"sdlc: {pr_md.relative_to(root)} is a symlink; replace it with a regular file first.")
+        text = pr_md.read_text() if pr_md.exists() else ""
+        pat = re.compile(rf"(?ms)^{PR_HEADING}[^\n]*\n.*?(?=^## |\Z)")
+        text = pat.sub(lambda _: body + "\n\n", text, count=1) if pat.search(text) \
+            else (text.rstrip("\n") + "\n\n" if text.strip() else "") + body
+        pr_md.write_text(text.rstrip("\n") + "\n")
+    print(body)
+
+
 # --------------------------------------------------------------------- cli
 
 
@@ -1449,6 +1507,10 @@ def cmd_approve(a) -> None:
         pr_md = s["_dir"] / "pr.md"
         if not pr_md.exists() or not pr_md.read_text().strip():
             sys.exit(f"sdlc: write {pr_md.relative_to(root)} (the PR description) first.")
+        if s.get("conformance"):
+            why = pr_ship_check(s, pr_md.read_text())
+            if why:
+                sys.exit(f"sdlc: {why}")
         if a.pr:
             entry["pr"] = a.pr
     prev = s.get("approvals", {}).get(ph)
@@ -1734,6 +1796,8 @@ def main(argv: list[str] | None = None) -> None:
     vs.add_parser("cost", help="ledger totals: overall, per phase and per agent")
     cf = sub.add_parser("conformance", help="map ACs to tests and changed files to the plan; write conformance.md")
     cf.add_argument("--accept", metavar="WORDS", help="waive the files the plan never mentioned, with the user's words")
+    pb = sub.add_parser("pr-body", help="print the '## Council and cost' section of the PR body")
+    pb.add_argument("--write", action="store_true", help="put it into pr.md (replace, append or create)")
     rt = sub.add_parser("route", help="print {agent, model, effort, max_turns} for a role")
     rt.add_argument("role", choices=list(ROUTES))
     rt.add_argument("--track", choices=TRACKS, help="default: the active feature's track, else lite")
@@ -1750,7 +1814,8 @@ def main(argv: list[str] | None = None) -> None:
     {"new": cmd_new, "status": cmd_status, "approve": cmd_approve,
      "reopen": cmd_reopen, "track": cmd_track, "revert-drift": cmd_revert_drift, "abandon": cmd_abandon,
      "check-diagrams": cmd_check_diagrams, "check-branch": cmd_check_branch, "vault": cmd_vault,
-     "route": cmd_route, "council": cmd_council, "conformance": cmd_conformance}[a.cmd](a)
+     "route": cmd_route, "council": cmd_council, "conformance": cmd_conformance,
+     "pr-body": cmd_pr_body}[a.cmd](a)
 
 
 if __name__ == "__main__":

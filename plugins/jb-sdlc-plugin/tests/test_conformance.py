@@ -46,6 +46,19 @@ class Feature(KeepFlag):
     def md(self):
         return (self.d / "conformance.md").read_text()
 
+    def set_approvals(self, *phases):
+        s = sdlc.load(self.d / "state.json")
+        at = sdlc.now()
+        shas = {"spec": "spec.md", "plan": "plan.md", "review": "review.md"}
+        s["approvals"] = {ph: {"at": at, "note": "u", **({"sha256": sdlc.sha(self.d / shas[ph])} if ph in shas
+                                                         else {"evidence": "tests ok"})} for ph in phases}
+        sdlc.save(s)
+
+    def set_state(self, **keys):
+        s = sdlc.load(self.d / "state.json")
+        s.update(keys)
+        sdlc.save(s)
+
     def analyze(self):
         return sdlc.analyze_conformance(self.repo, sdlc.load(self.d / "state.json"))
 
@@ -186,6 +199,9 @@ class AcceptTest(Feature):
         self.assertNotIn(sentinel, self.md())
         self.assertNotIn(str(self.repo), self.md())
         self.assertIn("accepted by user", self.md())
+        body = cli(self.repo, "pr-body").stdout
+        self.assertNotIn(sentinel, body)
+        self.assertIn("a.py, b.py", body)
 
     def test_unmapped_ac_cannot_be_accepted(self):
         (self.d / "plan.md").write_text(PLAN.replace("| AC2 | tests/test_app.py::test_z | unit |\n", ""))
@@ -212,12 +228,7 @@ class GateTest(Feature):
         self.commit(**{"app.py": "x = 2\n"})
 
     def approve_through_build(self):
-        s = sdlc.load(self.d / "state.json")
-        at = sdlc.now()
-        s["approvals"] = {"spec": {"at": at, "note": "u", "sha256": sdlc.sha(self.d / "spec.md")},
-                          "plan": {"at": at, "note": "u", "sha256": sdlc.sha(self.d / "plan.md")},
-                          "build": {"at": at, "note": "", "evidence": "tests ok"}}
-        sdlc.save(s)
+        self.set_approvals("spec", "plan", "build")
         (self.d / "review.md").write_text("# Review\n## Verdict: PASS\n")
 
     def approve_review(self, *args):
@@ -298,6 +309,159 @@ class GateTest(Feature):
         r = sh(self.repo, "python3", str(CLI), "approve", "review", check=False)
         self.assertIn("--note", r.stderr)
         self.assertNotIn("conformance", r.stderr)
+
+
+VERDICTS = {"plan": {"round": 2, "verdict": "APPROVE", "track": "full", "at": "t", "sha256": "ab12cd34" * 8,
+                     "note": "PRIVATE-note-1"},
+            "review": {"round": 1, "verdict": "OVERRIDDEN", "track": "full", "at": "t", "head": "ef56ab78" * 5,
+                       "note": "PRIVATE-note-2"}}
+
+
+class PrBodyTest(Feature):
+    def setUp(self):
+        super().setUp()
+        self.commit(**{"app.py": "x = 2\n"})
+        self.run_conformance()
+        self.set_state(verdicts=VERDICTS)
+
+    def body(self, *args):
+        return cli(self.repo, "pr-body", *args).stdout
+
+    def test_council_and_conformance_lines(self):
+        out = self.body()
+        self.assertTrue(out.startswith("## Council and cost\n"))
+        self.assertIn("- review council: OVERRIDDEN, round 1, full track, head ef56ab78", out)
+        self.assertIn("- conformance: no gaps at head " + self.run_state()["conformance_run"]["head"][:8], out)
+
+    def test_plan_line_uses_short_sha256(self):
+        self.assertIn("- plan council: APPROVE, round 2, full track, plan sha256 ab12cd34\n", self.body())
+
+    def test_cost_is_null_where_no_figure(self):
+        s = sdlc.load(self.d / "state.json")
+        for rec in ({"kind": "agent", "phase": "plan", "input_tokens": 100, "output_tokens": 50},
+                    {"kind": "agent", "phase": "build", "input_tokens": 10, "cost_usd": "0.5"}):
+            sdlc.append_activity(self.repo, s, rec)
+        out = self.body()
+        self.assertIn("| plan | 150 | null |", out)
+        self.assertIn("| build | 10 | 0.5 |", out)
+        self.assertIn("| review | null | null |", out)
+        self.assertIn("| total | 160 | 0.5 |", out)
+
+    def test_cost_table_is_null_without_a_ledger(self):
+        self.assertIn("| total | null | null |", self.body())
+
+    def test_conformance_not_run_line_without_stored_run(self):
+        s = sdlc.load(self.d / "state.json")
+        del s["conformance_run"]
+        sdlc.save(s)
+        self.assertIn("- conformance: not run\n", self.body())
+
+    def test_gaps_and_accepted_files_are_named(self):
+        self.commit(**{"a.py": "1\n", "b.py": "1\n"})
+        self.run_conformance("--accept", "SENTINEL-pr")
+        self.commit(**{"c.py": "1\n"})
+        self.run_conformance()
+        out = self.body()
+        self.assertIn("- accepted by user, not in the plan: a.py, b.py", out)
+        self.assertIn("1 gap(s): unplanned: c.py", out)
+        self.assertNotIn("SENTINEL-pr", out)
+
+    def test_sentinel_text_absent(self):
+        out = self.body()
+        self.assertNotIn("PRIVATE-note", out)
+
+    def test_no_absolute_paths_or_agent_keys(self):
+        self.commit(**{"a.py": "1\n"})
+        self.run_conformance("--accept", "ok")
+        sdlc.append_activity(self.repo, sdlc.load(self.d / "state.json"),
+                             {"kind": "agent", "phase": "plan", "agent": "jb-sdlc-plugin:sdlc-seat",
+                              "input_tokens": 1})
+        out = self.body()
+        for bad in (str(self.repo), "/Users", "sdlc-seat", "feature/", "by_agent"):
+            self.assertNotIn(bad, out)
+
+    def test_write_replaces_appends_and_creates(self):
+        pr = self.d / "pr.md"
+        self.body("--write")
+        self.assertTrue(pr.read_text().startswith("## Council and cost\n"))
+        pr.write_text("## Summary\nDid it.\n")
+        self.body("--write")
+        text = pr.read_text()
+        self.assertTrue(text.startswith("## Summary\nDid it.\n\n## Council and cost\n"))
+        pr.write_text("## Summary\nDid it.\n\n## Council and cost\nold\n\n## Test plan\nran\n")
+        self.body("--write")
+        text = pr.read_text()
+        self.assertEqual(text.count("## Council and cost"), 1)
+        self.assertNotIn("old", text)
+        self.assertTrue(text.endswith("## Test plan\nran\n"))
+        self.assertIn("\n\n## Test plan", text)
+
+    def test_write_refuses_symlink(self):
+        target = self.repo / "elsewhere.md"
+        target.write_text("keep\n")
+        (self.d / "pr.md").symlink_to(target)
+        r = cli(self.repo, "pr-body", "--write", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(target.read_text(), "keep\n")
+
+
+class ShipGateTest(Feature):
+    def setUp(self):
+        super().setUp()
+        self.commit(**{"app.py": "x = 2\n", "a.py": "1\n"})
+        self.run_conformance("--accept", "fine")
+        self.set_state(verdicts=VERDICTS)
+        (self.d / "review.md").write_text("# Review\n## Verdict: PASS\n")
+        self.set_approvals("spec", "plan", "build", "review")
+        self.pr = self.d / "pr.md"
+        cli(self.repo, "pr-body", "--write")
+
+    def ship(self):
+        return cli(self.repo, "approve", "ship", check=False)
+
+    def test_current_pr_md_is_approved(self):
+        r = self.ship()
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_heading_only_refused(self):
+        self.pr.write_text("## Council and cost\n")
+        r = self.ship()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("pr-body --write", r.stderr)
+
+    def test_no_heading_refused(self):
+        self.pr.write_text("Just words\n")
+        self.assertIn("## Council and cost", self.ship().stderr)
+
+    def test_stale_council_line_refused(self):
+        self.set_state(verdicts={**VERDICTS, "plan": {**VERDICTS["plan"], "round": 3}})
+        r = self.ship()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("round 3", r.stderr)
+
+    def test_missing_conformance_line_refused(self):
+        self.pr.write_text("\n".join(ln for ln in self.pr.read_text().splitlines()
+                                      if not ln.startswith("- conformance")) + "\n")
+        self.assertIn("- conformance:", self.ship().stderr)
+
+    def test_missing_accepted_deviation_line_refused(self):
+        self.pr.write_text("\n".join(ln for ln in self.pr.read_text().splitlines()
+                                      if not ln.startswith("- accepted by user")) + "\n")
+        self.assertIn("accepted by user", self.ship().stderr)
+
+    def test_cost_change_after_write_still_passes(self):
+        sdlc.append_activity(self.repo, sdlc.load(self.d / "state.json"),
+                             {"kind": "agent", "phase": "review", "input_tokens": 999})
+        r = self.ship()
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_legacy_unaffected(self):
+        s = sdlc.load(self.d / "state.json")
+        del s["conformance"]
+        sdlc.save(s)
+        self.pr.write_text("Just words\n")
+        r = self.ship()
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 class FixtureTest(Repo):
