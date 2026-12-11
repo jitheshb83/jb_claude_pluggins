@@ -516,6 +516,78 @@ class DiffTest(Flow):
         self.assertIn("git diff failed", r.stderr)
 
 
+class DiffWriteTest(Flow):
+    def write(self, phase="review"):
+        return cli(self.repo, "council", "diff", phase, "--write", check=False)
+
+    def saved(self, r):
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return Path(r.stdout.strip())
+
+    def test_diff_write_saves_file_and_prints_path(self):
+        self.to_review()
+        self.clean_round("review")
+        (self.repo / "app.py").write_text("x = 3\n")
+        sh(self.repo, "git", "commit", "-qam", "fix: x")
+        r = self.write()
+        f = self.saved(r)
+        self.assertEqual(len(r.stdout.strip().splitlines()), 1)
+        self.assertEqual(f.name, "review-input.diff")
+        self.assertEqual(f.parent.name, "council")
+        self.assertIn("sdlc-vault", f.parts)
+        self.assertNotIn("docs", f.parts)
+        self.assertIn("+x = 3", f.read_text())
+        self.assertEqual(f.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(f.parent.stat().st_mode & 0o777, 0o700)
+
+    def test_diff_write_round_one_uses_base_without_docs_sdlc(self):
+        self.to_review()
+        sh(self.repo, "git", "add", "docs")
+        sh(self.repo, "git", "commit", "-qm", "docs")
+        text = self.saved(self.write()).read_text()
+        self.assertIn("+x = 2", text)
+        self.assertNotIn("docs/sdlc", text)
+        state = sdlc.load(self.d / "state.json")
+        state["base"] = "nope"
+        sdlc.save(state)
+        r = self.write()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("base 'nope'", r.stderr)
+
+    def test_diff_write_overwrites_each_round(self):
+        self.to_review()
+        first = self.saved(self.write())
+        self.assertIn("+x = 2", first.read_text())
+        self.clean_round("review")
+        (self.repo / "app.py").write_text("x = 3\n")
+        sh(self.repo, "git", "commit", "-qam", "fix: x")
+        second = self.saved(self.write())
+        self.assertEqual(second, first)
+        text = second.read_text()
+        self.assertIn("+x = 3", text)
+        self.assertEqual(text.strip(), cli(self.repo, "council", "diff", "review").stdout.strip())
+
+    def test_diff_write_refuses_plan_and_symlinks(self):
+        self.to_review()
+        self.clean_round("review")
+        r = self.write("plan")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("review", r.stderr)
+        council = self.saved(self.write()).parent
+        target = self.repo / "elsewhere.diff"
+        target.write_text("keep\n")
+        (council / "review-input.diff").unlink()
+        (council / "review-input.diff").symlink_to(target)
+        self.assertNotEqual(self.write().returncode, 0)
+        self.assertEqual(target.read_text(), "keep\n")
+        (council / "review-input.diff").unlink()
+        moved = self.repo / "moved"
+        council.rename(moved)
+        council.symlink_to(moved)
+        self.assertNotEqual(self.write().returncode, 0)
+        self.assertEqual(list(moved.glob("review-input.diff")), [])
+
+
 class MarksTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

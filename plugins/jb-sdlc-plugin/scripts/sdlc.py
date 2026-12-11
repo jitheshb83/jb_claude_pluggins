@@ -1767,6 +1767,36 @@ def cmd_route(a) -> None:
     print(json.dumps(ROUTES[a.role][track or "lite"]))
 
 
+def _write_review_input(root: Path, s: dict, v: dict) -> None:
+    ld = ledger_dir(root, s)
+    if ld is None:
+        sys.exit("sdlc: no local ledger dir (git dir not found), so the review input can't be saved.")
+    if v.get("head"):
+        span = f"{v['head']}..HEAD"
+    else:
+        base = s.get("base") or default_base(root)
+        ref = _base_ref(root, base)
+        if not ref:
+            sys.exit(f"sdlc: base '{base}' not found locally or on origin, so there is no diff to save.")
+        span = f"{ref}...HEAD"
+    out = git(root, "diff", span, "--", ".", f":!{SDLC_DIR}", timeout=30, raw=True)
+    if out is None:
+        sys.exit(f"sdlc: git diff {span} failed or timed out.")
+    d, f = ld / "council", ld / "council" / "review-input.diff"
+    try:
+        if d.is_symlink():
+            raise OSError("is a symlink")
+        d.mkdir(parents=True, exist_ok=True)
+        os.chmod(d, 0o700)
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            os.fchmod(fh.fileno(), 0o600)
+            fh.write(out)
+    except OSError as e:
+        sys.exit(f"sdlc: can't write {f}: {e}")
+    print(f)
+
+
 def cmd_council(a) -> None:
     root = _root_or_die()
     s = _feature_or_die(root)
@@ -1779,6 +1809,11 @@ def cmd_council(a) -> None:
             sys.exit("sdlc: no local ledger dir (git dir not found), so the plan council can't be recorded.")
         snap = ld / "council" / "plan.md"
     if a.action == "diff":
+        if a.write:
+            if ph != "review":
+                sys.exit("sdlc: --write is for the review phase: plan seats Read plan.md, "
+                         "and plan delta rounds pass `council diff plan` inline.")
+            return _write_review_input(root, s, v)
         if not v or ph == "plan" and not snap.exists():
             sys.exit(f"sdlc: no recorded {ph} round to diff against: run `sdlc.py council record {ph}` first.")
         if ph == "review":
@@ -1898,8 +1933,10 @@ def main(argv: list[str] | None = None) -> None:
     cs = co.add_subparsers(dest="action", required=True)
     cs.add_parser("record", help="check the latest round of council-<phase>.md and store the verdict") \
         .add_argument("phase", choices=COUNCIL_PHASES)
-    cs.add_parser("diff", help="what changed since the last recorded round, for a delta re-review") \
-        .add_argument("phase", choices=COUNCIL_PHASES)
+    cd = cs.add_parser("diff", help="what changed since the last recorded round, for a delta re-review")
+    cd.add_argument("phase", choices=COUNCIL_PHASES)
+    cd.add_argument("--write", action="store_true",
+                    help="review only: save the diff for the seats to Read and print its path")
     ov = cs.add_parser("override", help="after ESCALATED: record the user's decision for the current subject")
     ov.add_argument("phase", choices=COUNCIL_PHASES)
     ov.add_argument("--note", help="the user's words (required)")
