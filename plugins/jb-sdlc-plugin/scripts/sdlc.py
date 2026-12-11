@@ -1317,8 +1317,11 @@ def cmd_reopen(a) -> None:
 def cmd_track(a) -> None:
     root = _root_or_die()
     s = _feature_or_die(root)
-    if s.get("track") == a.track:
+    old = s.get("track", "full")
+    if old == a.track:
         sys.exit(f"sdlc: already on the {a.track} track.")
+    if old not in TRACKS:
+        sys.exit(f"sdlc: state.json has an unknown track '{old}'; ask the user to fix it by hand.")
     was_approved = approval_valid(s, "spec") and approval_valid(s, "plan")
     if a.track == "lite":
         if not (a.note or "").strip():
@@ -1329,6 +1332,12 @@ def cmd_track(a) -> None:
             s.get("approvals", {}).pop(ph, None)  # the lite plan must carry the ACs and be re-approved
     s["track"] = a.track
     s.pop("verdicts", None)  # a council of the other track's size
+    for f in (s["_dir"] / f"council-{ph}.md" for ph in PHASES):
+        if f.exists():  # archive, so the new track's council starts at round 1
+            n = 1
+            while f.with_name(f"{f.stem}.{old}.{n}.md").exists():
+                n += 1
+            f.rename(f.with_name(f"{f.stem}.{old}.{n}.md"))
     if a.track == "full":
         spec = s["_dir"] / "spec.md"
         if not spec.exists():
@@ -1478,8 +1487,13 @@ def cmd_council(a) -> None:
         rnd, errs = parse_round(f.read_text(), track)
         if rnd:
             errs += council_proof(root, s, ph, rnd["judge"])
-        if rnd and v and rnd["round"] < v.get("round", 0):
+        if rnd and not v and rnd["round"] != 1:
+            errs.append(f"the first round must be round 1, not round {rnd['round']}")
+        elif rnd and v and rnd["round"] < v.get("round", 0):
             errs.append(f"round {rnd['round']} is below the recorded round {v['round']}: add a new round")
+        elif rnd and v.get("verdict") in ("APPROVE", "OVERRIDDEN") and rnd["round"] > v["round"] + 1:
+            errs.append(f"the council said {v['verdict']} at round {v['round']}, so the round must be round "
+                        f"{v['round']} or {v['round'] + 1}")
         elif rnd and v.get("verdict") == "REVISE" and rnd["round"] != v["round"] + 1:
             errs.append(f"the council said REVISE at round {v['round']}, so the next round must be round "
                         f"{v['round'] + 1}")

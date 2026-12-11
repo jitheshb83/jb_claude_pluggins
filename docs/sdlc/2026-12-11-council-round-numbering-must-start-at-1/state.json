@@ -1,0 +1,88 @@
+{
+  "title": "Council round numbering must start at 1",
+  "slug": "council-round-numbering-must-start-at-1",
+  "track": "lite",
+  "branch": "feature/council-round-numbering-must-start-at-1",
+  "base": "main",
+  "created": "2026-12-11T15:35:29+01:00",
+  "approvals": {
+    "plan": {
+      "at": "2026-12-11T15:47:49+01:00",
+      "note": "user: Fold nits in, then approve (Recommended) \u2014 round-2 nits folded, plan council APPROVE at round 3",
+      "sha256": "448478495bf6099d9d1a5417382bb8d40e3f61438a0c24b6995185cc4e0ac7f9"
+    },
+    "build": {
+      "at": "2026-12-11T16:13:44+01:00",
+      "note": "",
+      "evidence": "python3 -m unittest discover -s plugins/jb-sdlc-plugin/tests -q: 248 passed, 1 skipped (spot-check rerun); claude plugin validate: passed (builder)"
+    },
+    "review": {
+      "at": "2026-12-11T16:17:43+01:00",
+      "note": "0 fixed, 5 nits deferred to part C",
+      "sha256": "b7721cd474c25d9a35306dac49b04e7f606b19450dbb638f80f3f6d5f82ee901"
+    },
+    "ship": {
+      "at": "2026-12-11T16:17:59+01:00",
+      "note": ""
+    }
+  },
+  "council": true,
+  "history": [
+    {
+      "at": "2026-12-11T15:35:29+01:00",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-11T15:35:29+01:00",
+      "event": "rationale: lite: 2 files (plugins/jb-sdlc-plugin/scripts/sdlc.py:1474-1492 round check in cmd_council, plugins/jb-sdlc-plugin/tests/test_council.py), no dependency/schema/auth/money triggers"
+    },
+    {
+      "at": "2026-12-11T15:43:38+01:00",
+      "event": "council plan: REVISE (round 1)"
+    },
+    {
+      "at": "2026-12-11T15:44:44+01:00",
+      "event": "council plan: APPROVE (round 2)"
+    },
+    {
+      "at": "2026-12-11T15:47:49+01:00",
+      "event": "council plan: APPROVE (round 3)"
+    },
+    {
+      "at": "2026-12-11T15:47:49+01:00",
+      "event": "approved plan"
+    },
+    {
+      "at": "2026-12-11T16:13:44+01:00",
+      "event": "approved build"
+    },
+    {
+      "at": "2026-12-11T16:17:36+01:00",
+      "event": "council review: APPROVE (round 1)"
+    },
+    {
+      "at": "2026-12-11T16:17:43+01:00",
+      "event": "approved review"
+    },
+    {
+      "at": "2026-12-11T16:17:59+01:00",
+      "event": "approved ship"
+    }
+  ],
+  "verdicts": {
+    "plan": {
+      "round": 3,
+      "verdict": "APPROVE",
+      "track": "lite",
+      "at": "2026-12-11T15:47:49+01:00",
+      "sha256": "448478495bf6099d9d1a5417382bb8d40e3f61438a0c24b6995185cc4e0ac7f9"
+    },
+    "review": {
+      "round": 1,
+      "verdict": "APPROVE",
+      "track": "lite",
+      "at": "2026-12-11T16:17:36+01:00",
+      "head": "7d4f6cc7bff22f53f2797f53aa9f9448eee1508b"
+    }
+  }
+}

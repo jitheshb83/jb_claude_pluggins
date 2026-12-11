@@ -2,7 +2,8 @@
 
 Diagrams are Mermaid fenced blocks. GitHub, the PR view and VS Code (with
 the *Markdown Preview Mermaid Support* extension) render them natively.
-A diagram **replaces** prose — don't describe in text what the diagram shows.
+
+A diagram **replaces** prose. Don't describe in text what the diagram shows.
 
 ## Which diagram, where
 
@@ -15,14 +16,18 @@ A diagram **replaces** prose — don't describe in text what the diagram shows.
 | plan.md | **Schema** — tables/entities changed | `erDiagram` | data model or migration |
 | plan.md | **Build lanes** — lane 0 → parallel lanes → merge → verify | `flowchart LR` | plan defines lanes |
 
-Limits: **1–2 diagrams per doc, ≤ 15 nodes each**, labels ≤ 5 words, real
-file/function names from the scout map — no invented components.
+Limits:
+
+- **1–2 diagrams per doc, ≤ 15 nodes each**.
+- Labels ≤ 5 words.
+- Real file/function names from the scout map; no invented components.
 
 ## House style
 
-Start every diagram with the init line, and class every node — colour carries
-meaning, so a reader sees *what's new vs. touched vs. external* at a glance.
-Light fills + dark text read well on both GitHub light and dark themes.
+- Start every diagram with the init line.
+- Class every node. Colour carries meaning, so a reader sees *what's new
+  vs. touched vs. external* at a glance.
+- Light fills + dark text read well on both GitHub light and dark themes.
 
 ```text
 %%{init: {"theme": "base", "themeVariables": {"fontFamily": "ui-sans-serif, system-ui", "fontSize": "14px", "lineColor": "#64748B", "primaryColor": "#EEF2FF", "primaryBorderColor": "#6366F1", "primaryTextColor": "#1E1B4B"}}}%%
@@ -43,7 +48,7 @@ classDef actor    fill:#FFE4E6,stroke:#E11D48,color:#881337,stroke-width:2px
 | `test` (purple) | test files; link to the code they cover with `-.->` |
 | `actor` (rose) | the user or another system starting the flow |
 
-Syntax rules (the linter enforces them — `sdlc.py check-diagrams`):
+Syntax rules, enforced by the linter (`sdlc.py check-diagrams`):
 - Quote any label containing `( ) [ ] { } " |`: `A["parse(statement)"]`.
 - Never use `end` as a node id; every `subgraph` and every `alt/opt/loop/par` block closes with `end`.
 - Every `:::class` / `class X name` must have a `classDef`.
