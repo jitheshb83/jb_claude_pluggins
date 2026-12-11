@@ -31,7 +31,10 @@ such as `gh repo` or `gh gist`.
    - Android: `versionCode` +1 and `versionName` in `app/build.gradle(.kts)`.
 3. **Re-run the verification** if anything changed since the build evidence
    was recorded, including the version bump.
-4. **Write `<feature dir>/pr.md`,** the PR description:
+4. **Write `<feature dir>/pr.md`,** the PR description, then append the council and cost section with
+   `sdlc.py pr-body --write` (after the version bump: it replaces its own section on a re-run, and
+   `approve ship` refuses a stale one; `--write` refuses a missing or blank `pr.md`). Run push and `gh pr create` only as plain commands behind the
+   permission prompt. The description holds:
    - a 2–4 line summary;
    - the acceptance criteria;
    - links to the plan, the review and (full track) the spec;

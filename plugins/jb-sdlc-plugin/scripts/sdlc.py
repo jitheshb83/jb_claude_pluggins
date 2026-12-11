@@ -41,15 +41,13 @@ LENSES = {"lite": ["correctness", "security/privacy"],
 
 
 # Aliases only. Opus is reserved for the full-track judge, at medium effort.
-# The lite routes of scout, builder, reviewer, seat and judge must equal their agents' frontmatter.
+# The lite routes of scout, builder, seat and judge must equal their agents' frontmatter.
 ROUTES = {
     "scout": {t: _r("sdlc-scout", "haiku", "low", 30) for t in TRACKS},
     "builder": {"lite": _r("sdlc-builder", "sonnet", "medium", 120), "full": _r("sdlc-builder", "sonnet", "high", 120)},
-    "reviewer": {t: _r("sdlc-reviewer", "sonnet", "high", 40) for t in TRACKS},
     "seat": {"lite": _r("sdlc-seat", "sonnet", "medium", 40, LENSES["lite"]),
              "full": _r("sdlc-seat", "sonnet", "high", 40, LENSES["full"])},
     "judge": {"lite": _r("sdlc-judge", "sonnet", "high", 20), "full": _r("sdlc-judge", "opus", "medium", 20)},
-    "conformance": {t: _r("sdlc-reviewer", "sonnet", "medium", 40) for t in TRACKS},
 }
 SDLC_DIR = Path("docs") / "sdlc"
 
@@ -187,8 +185,8 @@ def pick_merged(prs: list[dict], created: float | None) -> int | None:
     return max(hits) if hits else None
 
 
-def _merged_pr(root: Path, branch: str) -> int | None:
-    """PR number if this branch's PR is merged and no PR is still open. Needs gh."""
+def _gh_pr_lookup(root: Path, branch: str, timeout: float) -> list[dict] | None:
+    """The PRs `gh` lists for this branch; None when gh is unusable, fails, times out or answers badly."""
     if os.environ.get("SDLC_NO_GH") or not shutil.which("gh"):
         return None
     remote = git(root, "remote", "get-url", "origin") or ""
@@ -198,12 +196,35 @@ def _merged_pr(root: Path, branch: str) -> int | None:
         out = subprocess.run(
             ["gh", "pr", "list", "--head", branch, "--state", "all",
              "--json", "number,state,mergedAt", "--limit", "20"],
-            cwd=root, capture_output=True, text=True, timeout=4,
+            cwd=root, capture_output=True, text=True, timeout=timeout,
         )
-        prs = json.loads(out.stdout) if out.returncode == 0 else []
+        prs = json.loads(out.stdout) if out.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
         return None
-    return pick_merged(prs, _branch_created(root, branch))
+    return prs if isinstance(prs, list) else None
+
+
+def _merged_pr(root: Path, branch: str) -> int | None:
+    """PR number if this branch's PR is merged and no PR is still open. Needs gh."""
+    prs = _gh_pr_lookup(root, branch, timeout=4)
+    return None if prs is None else pick_merged(prs, _branch_created(root, branch))
+
+
+def merge_state(root: Path, state: dict) -> str | None:
+    """'merged', 'merged #N', 'awaiting' or 'unknown' for a shipped feature; None before ship or once abandoned."""
+    if state.get("abandoned") or not approval_valid(state, "ship"):
+        return None
+    branch = state.get("branch") or ""
+    tip = git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}") if branch else None
+    ref = _base_ref(root, state.get("base") or default_base(root))
+    if tip and ref and _had_own_commits(root, branch, state.get("base")) \
+            and git(root, "merge-base", "--is-ancestor", tip, ref) is not None:
+        return "merged"
+    prs = _gh_pr_lookup(root, branch, timeout=4) if branch else None
+    if prs is None:
+        return "unknown"
+    n = pick_merged(prs, _branch_created(root, branch))
+    return f"merged #{n}" if n else "awaiting"
 
 
 def _had_own_commits(root: Path, branch: str, base: str | None = None) -> bool:
@@ -1129,6 +1150,227 @@ def council_proof(root: Path, state: dict, ph: str, judged: bool) -> list[str]:
     return errs
 
 
+# ------------------------------------------------------------- conformance
+
+CONFORMANCE_FILE = "conformance.md"
+_HEX40 = re.compile(r"[0-9a-f]{40}")
+_PLACEHOLDER = re.compile(r"(?:tbd|todo|n/?a|none|-+)\.?", re.I)
+
+
+class ConformanceError(Exception):
+    pass
+
+
+def _table_cells(ln: str) -> list[str] | None:
+    if not ln.startswith("|") or _TABLE_SEP.match(ln):
+        return None
+    return [c.strip() for c in ln.strip("|").split("|")]
+
+
+def parse_acs(text: str) -> list[str]:
+    ids: list[str] = []
+    for ln in _section(sections(text), "acceptance criteria") or []:
+        m = re.match(r"(?:(?:[-*]|\d+[.)])\s*)?\W*(AC\d+)\b", ln)
+        if m and m.group(1) not in ids:
+            ids.append(m.group(1))
+    return ids
+
+
+def _ac_cell_ids(cell: str) -> list[str]:
+    cell = cell.replace("`", "")
+    nums = {int(n) for n in re.findall(r"\bAC(\d+)\b", cell)}
+    for a, b in re.findall(r"\bAC(\d+)\s*[\u2013\u2014-]\s*AC(\d+)\b", cell):
+        nums.update(range(int(a), min(int(b), int(a) + 200) + 1))
+    return [f"AC{n}" for n in sorted(nums)]
+
+
+def parse_test_plan(text: str) -> dict[str, str]:
+    """AC id -> the second cell of the first Test plan row that names it with something test-like."""
+    out: dict[str, str] = {}
+    for ln in _section(sections(text), "test plan") or []:
+        cells = _table_cells(ln)
+        if not cells or len(cells) < 2 or _PLACEHOLDER.fullmatch(cells[1]) or not EVIDENCE_REF.search(cells[1]):
+            continue
+        for ac in _ac_cell_ids(cells[0]):
+            out.setdefault(ac, cells[1])
+    return out
+
+
+def parse_changes(text: str) -> list[str]:
+    out: list[str] = []
+    for ln in _section(sections(text), "changes") or []:
+        cells = _table_cells(ln)
+        if not cells:
+            continue
+        toks = re.findall(r"`([^`]+)`", cells[0]) or [re.sub(r"\s*\([^)]*\)\s*$", "", cells[0])]
+        out += [t.strip().removeprefix("./") for t in toks if t.strip() and t.strip().lower() != "file"]
+    return out
+
+
+def plan_row_for(path: str, tokens: list[str]) -> str | None:
+    """The Changes entry covering `path`: the exact path, or a directory prefix of two or more segments."""
+    for t in tokens:
+        if t == path or (t.endswith("/") and t.strip("/").count("/") >= 1 and path.startswith(t)):
+            return t
+    return None
+
+
+def analyze_conformance(root: Path, state: dict) -> dict:
+    d = state["_dir"]
+    ac_file = "plan.md" if state.get("track") == "lite" else "spec.md"
+
+    def read(name: str) -> str:
+        return (d / name).read_text() if (d / name).exists() else ""
+    acs, tests, tokens = parse_acs(read(ac_file)), parse_test_plan(read("plan.md")), parse_changes(read("plan.md"))
+    base = state.get("base") or default_base(root)
+    ref = _base_ref(root, base)
+    if not ref:
+        raise ConformanceError(f"base '{base}' not found locally or on origin, so the changed files can't be listed")
+    out = git(root, "diff", "--name-only", "--no-renames", "-z", f"{ref}...HEAD", "--", ".", f":!{SDLC_DIR}",
+              timeout=30)
+    if out is None:
+        raise ConformanceError(f"git diff {ref}...HEAD failed or timed out, so the changed files can't be listed")
+    head = git(root, "rev-parse", "HEAD")
+    if not head or not _HEX40.fullmatch(head):
+        raise ConformanceError("could not read HEAD")
+    files = sorted(f for f in out.split("\0") if f)
+    rows = [(f, plan_row_for(f, tokens)) for f in files]
+    gaps = ([] if acs else [f"no AC ids in {ac_file}"]) + [f"{ac}: no mapped test" for ac in acs if ac not in tests] \
+        + [f"unplanned: {f}" for f, row in rows if row is None]
+    return {"head": head, "ac_file": ac_file, "acs": [(ac, tests.get(ac)) for ac in acs], "files": rows, "gaps": gaps}
+
+
+def _accepted(state: dict) -> set[str]:
+    return {f for dev in state.get("deviations") or [] if isinstance(dev, dict)
+            for f in dev.get("files") or [] if isinstance(f, str)}
+
+
+def _open_gaps(gaps: list[str], state: dict) -> list[str]:
+    acc = _accepted(state)
+    return [g for g in gaps if not (g.startswith("unplanned: ") and g[len("unplanned: "):] in acc)]
+
+
+def render_conformance(state: dict, an: dict) -> str:
+    acc, gaps = _accepted(state), _open_gaps(an["gaps"], state)
+    lines = [f"# Conformance: {state['title']}", "",
+             f"Generated by `sdlc.py conformance` at head {an['head'][:8]}. Never edit by hand.", "",
+             f"## Acceptance criteria ({an['ac_file']})", "| AC | Test |", "|---|---|"]
+    lines += [f"| {ac} | {test or 'none'} |" for ac, test in an["acs"]]
+    lines += ["", "## Changed files (outside docs/sdlc)", "| File | Plan row |", "|---|---|"]
+    lines += [f"| {f} | {row or ('accepted by user' if f in acc else 'none')} |" for f, row in an["files"]]
+    return "\n".join([*lines, "", "## Gaps", *([f"- {g}" for g in gaps] or ["None"])]) + "\n"
+
+
+def conformance_gate(root: Path, state: dict) -> str | None:
+    """Why `approve review` lacks a usable conformance.md, or None."""
+    fix = ("regenerate it with `sdlc.py conformance`; for gaps change the code or re-plan, and for unplanned "
+           "files `sdlc.py conformance --accept \"<user's words>\"`")
+    run = state.get("conformance_run")
+    if not isinstance(run, dict) or not (state["_dir"] / CONFORMANCE_FILE).exists():
+        return f"conformance.md is missing: run `sdlc.py conformance` ({fix})"
+    head = run.get("head")
+    if not isinstance(head, str) or not _HEX40.fullmatch(head):
+        return f"state.json holds an invalid conformance head: {fix}"
+    if code_dirty(root) or git(root, "diff", "--quiet", head, "HEAD", "--", ".", f":!{SDLC_DIR}") is None:
+        return f"the code changed since conformance.md was generated at {head[:8]}: {fix}"
+    gaps = _open_gaps([g for g in run.get("gaps") or [] if isinstance(g, str)], state)
+    if not gaps:
+        try:
+            gaps = _open_gaps(analyze_conformance(root, state)["gaps"], state)
+        except ConformanceError as e:
+            return f"conformance can't be checked: {e}"
+    if gaps:
+        return "conformance has gaps:\n    " + "\n    ".join(gaps) + f"\n  {fix}"
+    return None
+
+
+def cmd_conformance(a) -> None:
+    root = _root_or_die()
+    s = _feature_or_die(root)
+    if a.accept is not None and not a.accept.strip():
+        sys.exit("sdlc: --accept needs the user's words, quoted.")
+    refresh_remote(root)
+    try:
+        an = analyze_conformance(root, s)
+    except ConformanceError as e:
+        sys.exit(f"sdlc: conformance: {e}")
+    if a.accept is not None:
+        new = [f for f, row in an["files"] if row is None and f not in _accepted(s)]
+        if not new:
+            sys.exit("sdlc: nothing to accept: no changed file is missing from the plan's Changes table.")
+        s.setdefault("deviations", []).append({"files": new, "note": a.accept.strip()})
+        s.setdefault("history", []).append({"at": now(), "event": f"accepted {len(new)} files"})
+        print("accepted by user, not in the plan: " + ", ".join(new))
+    gaps = _open_gaps(an["gaps"], s)
+    (s["_dir"] / CONFORMANCE_FILE).write_text(render_conformance(s, an))
+    s["conformance_run"] = {"head": an["head"], "gaps": gaps}
+    save(s)
+    print(f"{(s['_dir'] / CONFORMANCE_FILE).relative_to(root)} written at head {an['head'][:8]}")
+    print("Gaps: " + ("None" if not gaps else "\n  " + "\n  ".join(gaps)))
+
+
+PR_HEADING = "## Council and cost"
+
+
+def pr_body_lines(state: dict) -> list[str]:
+    """The council, conformance and accepted-deviation lines: what `approve ship` compares. Metadata only."""
+    out = []
+    for ph in COUNCIL_PHASES:
+        v = (state.get("verdicts") or {}).get(ph)
+        if isinstance(v, dict):
+            at = f"plan sha256 {str(v.get('sha256'))[:8]}" if ph == "plan" else f"head {str(v.get('head'))[:8]}"
+            out.append(f"- {ph} council: {v.get('verdict')}, round {v.get('round')}, {v.get('track')} track, {at}")
+    run = state.get("conformance_run")
+    if isinstance(run, dict):
+        gaps = _open_gaps([g for g in run.get("gaps") or [] if isinstance(g, str)], state)
+        what = f"{len(gaps)} gap(s): " + "; ".join(gaps) if gaps else "no gaps"
+        out.append(f"- conformance: {what} at head {str(run.get('head'))[:8]}")
+    else:
+        out.append("- conformance: not run")
+    if _accepted(state):
+        out.append("- accepted by user, not in the plan: " + ", ".join(sorted(_accepted(state))))
+    return out
+
+
+def pr_body(root: Path, state: dict) -> str:
+    tot = ledger_totals(root, state)
+    rows = []
+    known = [*((ph, tot["by_phase"].get(ph)) for ph in PHASES), ("total", tot["total"] if tot["total"]["runs"] else None)]
+    for name, g in known:
+        rows.append(f"| {name} | {g['tokens'] if g else 'null'} | {(g and g['cost_usd']) or 'null'} |")
+    return "\n".join([PR_HEADING, "", *pr_body_lines(state), "", "| Phase | Tokens | Cost USD |", "|---|---|---|",
+                      *rows])
+
+
+def pr_ship_check(state: dict, text: str) -> str | None:
+    if not re.search(rf"(?m)^{PR_HEADING}\s*$", text):
+        return f"pr.md has no '{PR_HEADING}' section: run `sdlc.py pr-body --write`"
+    have = {ln.strip() for ln in text.splitlines()}
+    stale = [ln for ln in pr_body_lines(state) if ln not in have]
+    if stale:
+        return "pr.md is out of date, run `sdlc.py pr-body --write`; missing:\n    " + "\n    ".join(stale)
+    return None
+
+
+def cmd_pr_body(a) -> None:
+    root = _root_or_die()
+    s = _feature_or_die(root)
+    body = pr_body(root, s)
+    if a.write:
+        pr_md = s["_dir"] / "pr.md"
+        if pr_md.is_symlink():
+            sys.exit(f"sdlc: {pr_md.relative_to(root)} is a symlink; replace it with a regular file first.")
+        text = pr_md.read_text() if pr_md.exists() else ""
+        if not text.strip():
+            sys.exit(f"sdlc: {pr_md.relative_to(root)} is missing or blank: write the PR description first, "
+                     "then run `sdlc.py pr-body --write` to add the council and cost section.")
+        pat = re.compile(rf"(?ms)^{PR_HEADING}[^\n]*\n.*?(?=^## |\Z)")
+        text = pat.sub(lambda _: body + "\n\n", text, count=1) if pat.search(text) \
+            else text.rstrip("\n") + "\n\n" + body
+        pr_md.write_text(text.rstrip("\n") + "\n")
+    print(body)
+
+
 # --------------------------------------------------------------------- cli
 
 
@@ -1205,7 +1447,7 @@ def cmd_new(a) -> None:
     else:
         (d / "plan.md").write_text(PLAN_LITE_TEMPLATE.format(title=a.title))
     state = {"title": a.title, "slug": slug, "track": a.track, "branch": branch, "base": base,
-             "created": now(), "approvals": {}, "council": True,
+             "created": now(), "approvals": {}, "council": True, "conformance": True,
              "history": [{"at": now(), "event": "created"}, {"at": now(), "event": f"{RATIONALE}{why}"}],
              "_dir": d}
     save(state)
@@ -1217,7 +1459,7 @@ def cmd_new(a) -> None:
                       "track": a.track, "phase": phase(state)}))
 
 
-def _status(s: dict, root: Path) -> dict:
+def _status(s: dict, root: Path, merge: bool = False) -> dict:
     gates = {}
     for ph in PHASES:
         a = s.get("approvals", {}).get(ph)
@@ -1228,6 +1470,8 @@ def _status(s: dict, root: Path) -> dict:
            "base": s.get("base"), "phase": phase(s), "gates": gates,
            "evidence": s.get("approvals", {}).get("build", {}).get("evidence"), "rationale": why,
            "progress": vault_tail(s, "progress"), "spend": spend(root, s)}
+    if merge and (m := merge_state(root, s)):
+        out["merge"] = m
     if not why and out["phase"] != "done":
         out["flags"] = ["no track rationale: record one with `sdlc.py vault note progress \"rationale: ...\"`"]
     return out
@@ -1240,9 +1484,10 @@ def cmd_status(a) -> None:
         _feature_or_die(root)
     if not s:
         print(json.dumps({"active": None, "branch": current_branch(root),
-                          "features": [_status(f, root) for f in all_features(root)[-5:]]}, indent=2))
+                          "features": [_status(f, root, merge=True) for f in all_features(root)[-5:]]},
+                         indent=2))
         return
-    print(json.dumps(_status(s, root), indent=2))
+    print(json.dumps(_status(s, root, merge=True), indent=2))
 
 
 def cmd_approve(a) -> None:
@@ -1277,6 +1522,10 @@ def cmd_approve(a) -> None:
                 sys.exit(f"sdlc: not ready to approve: {why}")
             if s["verdicts"]["review"]["verdict"] != "APPROVE" and not (a.note or "").strip():
                 sys.exit("sdlc: the review council escalated: --note is required, quoting the user's decision.")
+        if ph == "review" and s.get("conformance"):
+            why = conformance_gate(root, s)
+            if why:
+                sys.exit(f"sdlc: not ready to approve: {why}")
         entry["sha256"] = sha(f)
     if ph == "build":
         if not a.evidence:
@@ -1286,6 +1535,10 @@ def cmd_approve(a) -> None:
         pr_md = s["_dir"] / "pr.md"
         if not pr_md.exists() or not pr_md.read_text().strip():
             sys.exit(f"sdlc: write {pr_md.relative_to(root)} (the PR description) first.")
+        if s.get("conformance"):
+            why = pr_ship_check(s, pr_md.read_text())
+            if why:
+                sys.exit(f"sdlc: {why}")
         if a.pr:
             entry["pr"] = a.pr
     prev = s.get("approvals", {}).get(ph)
@@ -1569,6 +1822,10 @@ def main(argv: list[str] | None = None) -> None:
     vs.add_parser("log", help="append an event to the local activity ledger").add_argument("event")
     vs.add_parser("show", help="print the vault notes")
     vs.add_parser("cost", help="ledger totals: overall, per phase and per agent")
+    cf = sub.add_parser("conformance", help="map ACs to tests and changed files to the plan; write conformance.md")
+    cf.add_argument("--accept", metavar="WORDS", help="waive the files the plan never mentioned, with the user's words")
+    pb = sub.add_parser("pr-body", help="print the '## Council and cost' section of the PR body")
+    pb.add_argument("--write", action="store_true", help="put it into pr.md (replace or append; pr.md must already hold the description)")
     rt = sub.add_parser("route", help="print {agent, model, effort, max_turns} for a role")
     rt.add_argument("role", choices=list(ROUTES))
     rt.add_argument("--track", choices=TRACKS, help="default: the active feature's track, else lite")
@@ -1585,7 +1842,8 @@ def main(argv: list[str] | None = None) -> None:
     {"new": cmd_new, "status": cmd_status, "approve": cmd_approve,
      "reopen": cmd_reopen, "track": cmd_track, "revert-drift": cmd_revert_drift, "abandon": cmd_abandon,
      "check-diagrams": cmd_check_diagrams, "check-branch": cmd_check_branch, "vault": cmd_vault,
-     "route": cmd_route, "council": cmd_council}[a.cmd](a)
+     "route": cmd_route, "council": cmd_council, "conformance": cmd_conformance,
+     "pr-body": cmd_pr_body}[a.cmd](a)
 
 
 if __name__ == "__main__":

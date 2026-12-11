@@ -103,7 +103,7 @@ class RouteTest(Repo):
                 self.assertEqual(r["model"] == "opus", (role, track) == ("judge", "full"), (role, track))
                 if r["model"] == "opus":
                     self.assertEqual(r["effort"], "medium")
-        self.assertTrue({"scout", "builder", "reviewer", "seat", "judge", "conformance"} <= set(sdlc.ROUTES))
+        self.assertTrue({"scout", "builder", "seat", "judge"} == set(sdlc.ROUTES))
 
     def test_aliases_only(self):
         for role, tracks in sdlc.ROUTES.items():
@@ -111,7 +111,7 @@ class RouteTest(Repo):
                 self.assertIn(r["model"], ("haiku", "sonnet", "opus"), role)
 
     def test_frontmatter_matches_routes(self):
-        for role in ("scout", "builder", "reviewer", "seat", "judge"):
+        for role in ("scout", "builder", "seat", "judge"):
             text = (PLUGIN / "agents" / f"sdlc-{role}.md").read_text().split("---")[1]
             fm = dict(ln.split(": ", 1) for ln in text.strip().splitlines() if ": " in ln)
             r = sdlc.ROUTES[role]["lite"]
@@ -309,7 +309,7 @@ class BudgetTest(LedgerBase):
         self.assertIn("spent 150 of 100 tokens", out["permissionDecisionReason"])
         self.config.write_text(json.dumps({"budget_usd": {"lite": 0.5}, "price_per_mtok": {
             "haiku": {"input": 1, "output": 5, "cache_creation": 1, "cache_read": 1}}}))
-        self.subagent([turn("m2", usage(1_000_000, 0))], agent="sdlc-reviewer")
+        self.subagent([turn("m2", usage(1_000_000, 0))], agent="sdlc-" + "reviewer")
         self.assertIn("spent $1.000000 of $0.5", self.spawn()["permissionDecisionReason"])
 
     def test_agent_allowed_under_budget(self):

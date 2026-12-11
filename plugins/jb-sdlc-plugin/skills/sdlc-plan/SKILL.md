@@ -111,6 +111,7 @@ exist to prevent, so use Claude Code's own mechanism first:
 ```
 
 ## Changes
+<one repo-root-relative path per row, in backticks, or a directory ending in / with two or more segments; `sdlc.py conformance` maps every changed file to a row>
 | File | Change |
 |---|---|
 
@@ -123,6 +124,7 @@ Lane B (files: <paths>):
 3. ...
 
 ## Test plan
+<AC cell: AC1, AC2-AC4 or AC2, AC5; Test cell: a path, file.ext or a `backticked` name>
 | AC | Test (file::name) | Kind |
 |---|---|---|
 

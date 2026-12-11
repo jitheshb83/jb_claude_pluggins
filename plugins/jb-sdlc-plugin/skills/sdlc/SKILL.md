@@ -45,11 +45,14 @@ feature that has none.
 ### Coordinator
 
 The main session coordinates. Phase work that a subagent can do goes to one.
-- Before each spawn, run `$SDLC route <scout|builder|reviewer|seat|judge|conformance>`
+- Before each spawn, run `$SDLC route <scout|builder|seat|judge>`
   and pass its `model` and `effort` to the Agent call. Don't hard-code models.
 - Before the plan and review gates, run the council (`references/council.md`):
   seats in parallel, anonymised as A–D, a judge unless all are clean, then
   `$SDLC council record <plan|review>`. It needs the seat runs in the ledger.
+- After the code council, run `$SDLC conformance` (it maps each AC to a test and each changed file to the plan
+  and writes `conformance.md`); `approve review` refuses gaps. Before `approve ship`, run `$SDLC pr-body --write`.
+  `$SDLC status` shows `merge` (`awaiting`, `merged #N`, `unknown`) once a feature has shipped.
 - Record findings and decisions with `$SDLC vault note <context|decisions|progress> "<one line>"`.
   The gate refuses direct edits to `vault/`. `$SDLC vault show` reloads it after `/clear`.
   Notes hold metadata only: never balances, transactions, loan or employer figures, prompts or outputs.
