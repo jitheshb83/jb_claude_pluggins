@@ -55,7 +55,7 @@ SDLC_DIR = Path("docs") / "sdlc"
 # --------------------------------------------------------------------- git
 
 
-def git(cwd: Path | str, *args: str, timeout: float = 5, env: dict | None = None) -> str | None:
+def git(cwd: Path | str, *args: str, timeout: float = 5, env: dict | None = None, raw: bool = False) -> str | None:
     try:
         out = subprocess.run(
             ["git", "-C", str(cwd), *args],
@@ -63,7 +63,9 @@ def git(cwd: Path | str, *args: str, timeout: float = 5, env: dict | None = None
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return out.stdout.strip() if out.returncode == 0 else None
+    if out.returncode != 0:
+        return None
+    return out.stdout if raw else out.stdout.strip()
 
 
 # For judging a repo the user hasn't confirmed: its config must not get a program run.
@@ -1227,7 +1229,7 @@ def analyze_conformance(root: Path, state: dict) -> dict:
     if not ref:
         raise ConformanceError(f"base '{base}' not found locally or on origin, so the changed files can't be listed")
     out = git(root, "diff", "--name-only", "--no-renames", "-z", f"{ref}...HEAD", "--", ".", f":!{SDLC_DIR}",
-              timeout=30)
+              timeout=30, raw=True)
     if out is None:
         raise ConformanceError(f"git diff {ref}...HEAD failed or timed out, so the changed files can't be listed")
     head = git(root, "rev-parse", "HEAD")
@@ -1289,6 +1291,9 @@ def cmd_conformance(a) -> None:
     s = _feature_or_die(root)
     if a.accept is not None and not a.accept.strip():
         sys.exit("sdlc: --accept needs the user's words, quoted.")
+    out_file = s["_dir"] / CONFORMANCE_FILE
+    if out_file.is_symlink():
+        sys.exit(f"sdlc: {out_file.relative_to(root)} is a symlink; replace it with a regular file first.")
     refresh_remote(root)
     try:
         an = analyze_conformance(root, s)

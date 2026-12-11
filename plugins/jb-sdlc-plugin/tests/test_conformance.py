@@ -175,6 +175,22 @@ class GenerateTest(Feature):
         self.assertIn("base", r.stderr)
         self.assertFalse((self.d / "conformance.md").exists())
 
+    def test_leading_space_file_listed(self):
+        self.commit(**{" x.py": "1\n"})
+        self.assertIn(" x.py", [f for f, _ in self.analyze()["files"]])
+
+    def test_symlinked_conformance_refused(self):
+        self.commit(**{"app.py": "x = 2\n", "other.py": "y = 1\n"})
+        target = self.repo / "elsewhere.md"
+        target.write_text("keep\n")
+        (self.d / "conformance.md").symlink_to(target)
+        before = self.run_state()
+        r = self.run_conformance("--accept", "fine", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(target.read_text(), "keep\n")
+        self.assertEqual(self.run_state(), before)
+        self.assertNotIn("conformance_run", self.run_state())
+
     def test_failed_diff_refuses(self):
         real = sdlc.git
         with mock.patch.object(sdlc, "git", lambda r, *a, **k: None if "diff" in a else real(r, *a, **k)):
