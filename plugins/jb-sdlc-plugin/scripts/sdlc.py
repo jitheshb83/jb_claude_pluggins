@@ -1058,6 +1058,21 @@ def code_dirty(root: Path) -> bool:
     return git(root, "status", "--porcelain", "--", ".", f":!{SDLC_DIR}") != ""
 
 
+def council_gate(root: Path, state: dict, ph: str) -> str | None:
+    """Why `approve ph` lacks a usable council verdict, or None."""
+    v = (state.get("verdicts") or {}).get(ph)
+    if not isinstance(v, dict) or v.get("verdict") not in ("APPROVE", "ESCALATED"):
+        got = f"the council verdict is {v.get('verdict')}" if isinstance(v, dict) else "no council verdict"
+        return f"{got}: run the {ph} council, then `sdlc.py council record {ph}` (see {COUNCIL_REF})"
+    if ph == "plan" and v.get("sha256") != sha(state["_dir"] / "plan.md"):
+        return "plan.md changed since the council's verdict: run a delta round and `sdlc.py council record plan`"
+    if ph == "review" and (code_dirty(root) or git(root, "diff", "--quiet", str(v.get("head")), "HEAD",
+                                                     "--", ".", f":!{SDLC_DIR}") is None):
+        return ("the code changed since the council's verdict: commit, run a delta round and "
+                "`sdlc.py council record review`")
+    return None
+
+
 def subject_changed(root: Path, state: dict, ph: str) -> dt.datetime:
     """When the council's subject last changed: plan.md's mtime, or the last commit touching code."""
     if ph == "plan":
@@ -1235,10 +1250,19 @@ def cmd_approve(a) -> None:
             errs = check_diagrams(f, require=diagram_required(s, ph)) + check_content(s, ph)
             if not (a.note or "").strip():
                 errs.append("--note is required: quote the user's approval of this exact file")
+            why = ph == "plan" and s.get("council") and council_gate(root, s, ph)
+            if why:
+                errs.append(why)
             if errs:
                 sys.exit("sdlc: not ready to approve:\n  " + "\n  ".join(errs))
         if ph == "review" and not re.search(r"(?im)^[#*\s]*verdict\W*pass\b", f.read_text()):
             sys.exit("sdlc: review.md has no 'Verdict: PASS' line — fix findings first.")
+        if ph == "review" and s.get("council"):
+            why = council_gate(root, s, ph)
+            if why:
+                sys.exit(f"sdlc: not ready to approve: {why}")
+            if s["verdicts"]["review"]["verdict"] == "ESCALATED" and not (a.note or "").strip():
+                sys.exit("sdlc: the review council escalated: --note is required, quoting the user's decision.")
         entry["sha256"] = sha(f)
     if ph == "build":
         if not a.evidence:

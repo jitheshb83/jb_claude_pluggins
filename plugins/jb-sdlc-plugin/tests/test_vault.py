@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from test_sdlc import CLI, ENV, GOOD_PLAN, PLUGIN, Repo, cli, gate, sh
+from test_sdlc import CLI, ENV, GOOD_PLAN, PLUGIN, Repo, cli, council_fixture, gate, sh
 
 sys.path.insert(0, str(PLUGIN / "scripts"))
 import sdlc  # noqa: E402
@@ -355,6 +355,7 @@ class StatusTest(LedgerBase):
         spend = self.status_with(self.config)["spend"]
         self.assertEqual((spend["budget_tokens"], spend["tokens_left"], spend["budget_usd"]), (2000000, 1999850, "10"))
         (self.d / "plan.md").write_text(GOOD_PLAN)
+        council_fixture(self.repo, "plan")
         r = subprocess.run([sys.executable, str(CLI), "approve", "plan", "--note", "user: go"], cwd=self.repo,
                            capture_output=True, text=True, env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)

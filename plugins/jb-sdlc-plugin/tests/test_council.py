@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest import mock
 
-from test_sdlc import GOOD_PLAN_NODIAG, PLUGIN, Repo, cli
+from test_sdlc import GOOD_PLAN_NODIAG, PLUGIN, Repo, cli, sh
 
 sys.path.insert(0, str(PLUGIN / "scripts"))
 import sdlc  # noqa: E402
@@ -181,6 +181,83 @@ class LedgerProofTest(CouncilBase):
         self.assertIn("sdlc-judge", r.stderr)
         self.seed(seats=0, judges=1)
         self.assertEqual(self.record().returncode, 0)
+
+
+class GateTest(CouncilBase):
+    def setUp(self):
+        super().setUp()
+        self.start()
+
+    def approve(self, ph, *extra):
+        return cli(self.repo, "approve", ph, *extra, check=False)
+
+    def clean_round(self, phase="plan", n=1):
+        self.seed(seats=2)
+        self.write_round(seat("A"), seat("B"), n=n, phase=phase)
+        r = self.record(phase)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def to_review(self):
+        self.clean_round()
+        self.assertEqual(self.approve("plan", "--note", "user: yes").returncode, 0)
+        (self.repo / "app.py").write_text("x = 2\n")
+        sh(self.repo, "git", "commit", "-qam", "feat: x")
+        cli(self.repo, "approve", "build", "--evidence", "unittest: 1 passed")
+        (self.d / "review.md").write_text("# Review\n## Verdict: PASS\n")
+
+    def test_approve_plan_needs_verdict_for_current_sha(self):
+        r = self.approve("plan", "--note", "user: yes")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("council record plan", r.stderr)
+        self.clean_round()
+        (self.d / "plan.md").write_text(GOOD_PLAN_NODIAG.replace("do it", "do it v2"))
+        self.assertIn("plan.md changed", self.approve("plan", "--note", "user: yes").stderr)
+        self.clean_round(n=2)
+        r = self.approve("plan", "--note", "user: yes")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_approve_review_needs_verdict_code_only_binding(self):
+        self.to_review()
+        self.assertIn("council record review", self.approve("review").stderr)
+        self.clean_round("review")
+        (self.repo / "app.py").write_text("x = 3\n")
+        self.assertIn("code changed", self.approve("review").stderr)
+        sh(self.repo, "git", "commit", "-qam", "fix: x")
+        self.assertIn("code changed", self.approve("review").stderr)
+        self.clean_round("review", n=2)
+        r = self.approve("review")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_docs_commit_keeps_review_verdict(self):
+        self.to_review()
+        self.clean_round("review")
+        sh(self.repo, "git", "add", "docs")
+        sh(self.repo, "git", "commit", "-qm", "docs: council round")
+        r = self.approve("review")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_legacy_feature_unaffected(self):
+        state = self.state()
+        del state["council"]
+        sdlc.save({**state, "_dir": self.d})
+        r = self.approve("plan", "--note", "user: yes")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        cli(self.repo, "approve", "build", "--evidence", "ok")
+        (self.d / "review.md").write_text("# Review\n## Verdict: PASS\n")
+        self.assertEqual(self.approve("review").returncode, 0)
+
+    def test_escalated_needs_note(self):
+        self.to_review()
+        rnd = (seat("A", CITED, verdict="REVISE"), seat("B"), judge("REVISE", must=("- A1 app.py:1 x",)))
+        self.seed(seats=2, judges=1)
+        self.write_round(*rnd, n=2, phase="review")
+        self.assertEqual(self.record("review").returncode, 0)
+        self.assertIn("REVISE", self.approve("review").stderr)
+        self.write_round(*rnd, n=3, phase="review")
+        self.assertEqual(self.record("review").returncode, 0)
+        self.assertIn("--note", self.approve("review").stderr)
+        r = self.approve("review", "--note", "user: ship it, A1 deferred")
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 if __name__ == "__main__":
