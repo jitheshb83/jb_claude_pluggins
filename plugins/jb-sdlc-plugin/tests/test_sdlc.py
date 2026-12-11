@@ -14,6 +14,8 @@ from unittest import mock
 PLUGIN = Path(__file__).resolve().parent.parent
 CLI = PLUGIN / "scripts" / "sdlc.py"
 GATE = PLUGIN / "hooks" / "gate.py"
+sys.path.insert(0, str(PLUGIN / "scripts"))
+import sdlc  # noqa: E402
 ENV = {**os.environ, "SDLC_NO_GH": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e",
        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e"}
 for _k in [k for k in ENV if k.startswith(("SDLC_", "GIT_CONFIG_")) or k in ("CLAUDECODE", "GIT_CONFIG_COUNT")]:
@@ -67,7 +69,14 @@ def cli(cwd, *args, check=True):
     fixture = os.environ.get("SDLC_TEST_NO_COUNCIL_FIXTURE") != "1"
     if fixture and args[:2] in (("approve", "plan"), ("approve", "review")):
         council_fixture(cwd, args[1])
-    return sh(cwd, sys.executable, str(CLI), *args, check=check)
+    r = sh(cwd, sys.executable, str(CLI), *args, check=check)
+    if args[:1] == ("new",) and r.returncode == 0 and os.environ.get("SDLC_TEST_KEEP_CONFORMANCE") != "1":
+        # The conformance gate is exercised by test_conformance.py; the other tests approve review without it.
+        f = Path(sh(cwd, "git", "rev-parse", "--show-toplevel").stdout.strip()) / json.loads(r.stdout)["dir"]
+        state = sdlc.load(f / "state.json")
+        state.pop("conformance", None)
+        sdlc.save(state)
+    return r
 
 
 def gate(cwd, tool, tool_input, env=None):

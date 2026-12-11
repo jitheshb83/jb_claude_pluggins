@@ -1,0 +1,64 @@
+{
+  "title": "AI-DLC part C: conformance, coordinated ship and done status",
+  "slug": "ai-dlc-part-c-conformance-coordinated-ship-and-d",
+  "track": "full",
+  "branch": "feature/ai-dlc-part-c-conformance-coordinated-ship-and-d",
+  "base": "main",
+  "created": "2026-12-11T21:37:39+01:00",
+  "approvals": {
+    "spec": {
+      "at": "2026-12-11T22:05:11+01:00",
+      "note": "user: Approve both changes (Recommended) \u2014 AC2 --accept clause, AC4 council/conformance/deviation lines not cost",
+      "sha256": "0bef1306f4d4cdf349c170f9a6444d39793df5913f207070d0ff5cd678174017"
+    },
+    "plan": {
+      "at": "2026-12-11T22:12:55+01:00",
+      "note": "user: Approve; nits to builder (Recommended)",
+      "sha256": "948c5096be5c91a3ac5493727476e2a6f76ed9155246f44ae33bedd8c588f2e5"
+    }
+  },
+  "council": true,
+  "history": [
+    {
+      "at": "2026-12-11T21:37:39+01:00",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-11T21:37:39+01:00",
+      "event": "rationale: full: new gate and artifact (conformance.md) and publish-path changes in a gate-enforcing plugin, well over 5 files (`grep -rln 'sdlc-reviewer\\|EVIDENCE_REF' plugins/jb-sdlc-plugin` hits README.md, agents/sdlc-reviewer.md, scripts/sdlc.py, tests/test_council.py, tests/test_vault.py; plus hooks/gate.py 259 lines, scripts/sdlc.py 1592 lines, skills/sdlc-review, sdlc-ship); the conformance route still points at sdlc-reviewer (scripts/sdlc.py:52)"
+    },
+    {
+      "at": "2026-12-11T21:47:25+01:00",
+      "event": "approved spec"
+    },
+    {
+      "at": "2026-12-11T22:01:23+01:00",
+      "event": "council plan: REVISE (round 1)"
+    },
+    {
+      "at": "2026-12-11T22:05:11+01:00",
+      "event": "approved spec"
+    },
+    {
+      "at": "2026-12-11T22:10:04+01:00",
+      "event": "council plan: REVISE (round 2)"
+    },
+    {
+      "at": "2026-12-11T22:11:28+01:00",
+      "event": "council plan: APPROVE (round 3)"
+    },
+    {
+      "at": "2026-12-11T22:12:55+01:00",
+      "event": "approved plan"
+    }
+  ],
+  "verdicts": {
+    "plan": {
+      "round": 3,
+      "verdict": "APPROVE",
+      "track": "full",
+      "at": "2026-12-11T22:11:28+01:00",
+      "sha256": "948c5096be5c91a3ac5493727476e2a6f76ed9155246f44ae33bedd8c588f2e5"
+    }
+  }
+}

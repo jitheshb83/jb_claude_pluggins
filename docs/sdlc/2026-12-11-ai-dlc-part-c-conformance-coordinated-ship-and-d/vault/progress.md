@@ -1,0 +1,2 @@
+# Progress
+- 2026-12-11T21:37:39+01:00 track full: full: new gate and artifact (conformance.md) and publish-path changes in a gate-enforcing plugin, well over 5 files (`grep -rln 'sdlc-reviewer\|EVIDENCE_REF' plugins/jb-sdlc-plugin` hits README.md, agents/sdlc-reviewer.md, scripts/sdlc.py, tests/test_council.py, tests/test_vault.py; plus hooks/gate.py 259 lines, scripts/sdlc.py 1592 lines, skills/sdlc-review, sdlc-ship); the conformance route still points at sdlc-reviewer (scripts/sdlc.py:52)
