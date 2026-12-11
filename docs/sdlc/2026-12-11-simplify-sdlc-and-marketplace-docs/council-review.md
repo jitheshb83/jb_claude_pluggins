@@ -43,3 +43,30 @@ Must-fix:
 - A6 plugins/jb-sdlc-plugin/references/council.md:101-102 move the Verdict sentence below the second refusal list.
 Dropped (uncited):
 - none
+
+## Round 2 (delta)
+
+### Seat A
+Lens: correctness
+| # | severity | ref | finding |
+|---|---|---|---|
+| 1 | nit | plugins/jb-sdlc-plugin/README.md:42 | Fix 1 done: claim qualified and `#details` resolves (heading at :457). |
+| 2 | nit | plugins/jb-sdlc-plugin/README.md:75 | Fix 2 done: MCP tool exposure and codesigning listed (skills/sdlc/SKILL.md:27). |
+| 3 | nit | plugins/jb-sdlc-plugin/README.md:120 | Fix 3 done: `new "<title>" --why` matches the parser (scripts/sdlc.py:1537-1543). |
+| 4 | nit | plugins/jb-sdlc-plugin/README.md:124 | Fix 4 done: `reopen <gate>` matches the parser (scripts/sdlc.py:1553-1555). |
+| 5 | nit | plugins/jb-sdlc-plugin/README.md:10 | Fix 5 done: "On lite and full". |
+| 6 | nit | plugins/jb-sdlc-plugin/README.md:365 | Fix 6 done: threat model linked. |
+| 7 | nit | plugins/jb-sdlc-plugin/references/council.md:101-112 | Fix 7 done: only the Verdict sentence moved. |
+| 8 | nit | `git diff` of README.md and references/council.md | No fenced block touched; nothing new introduced. |
+Seat verdict: APPROVE
+
+### Seat B
+Lens: security/privacy
+| # | severity | ref | finding |
+|---|---|---|---|
+| 1 | nit | plugins/jb-sdlc-plugin/README.md:10 | The qualifier now also covers the git-hook protections that apply on quick too (README:103); understates, safe direction. Suggest "refuse unapproved code (lite and full)". |
+| 2 | nit | plugins/jb-sdlc-plugin/README.md:42 | "the kit never merges" is still absolute (`SDLC_GATES=off` :407, limits :558-559), but it links to the limits. Acceptable. |
+| 3 | nit | plugins/jb-sdlc-plugin/README.md:365 | Link works; the target block is collapsed. |
+| 4 | nit | plugins/jb-sdlc-plugin/README.md:407 | Allow-push caveat unchanged and covered. |
+| 5 | nit | plugins/jb-sdlc-plugin/references/council.md:98-111 | Only the Verdict sentence moved; no rule weakened. |
+Seat verdict: APPROVE
