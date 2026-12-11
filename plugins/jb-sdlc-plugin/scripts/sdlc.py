@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import difflib
 import hashlib
 import json
 import os
@@ -1429,6 +1430,19 @@ def cmd_council(a) -> None:
     root = _root_or_die()
     s = _feature_or_die(root)
     ph, f = a.phase, s["_dir"] / f"council-{a.phase}.md"
+    v = (s.get("verdicts") or {}).get(ph) or {}
+    snap = ledger_dir(root, s) / "council" / "plan.md"
+    if a.action == "diff":
+        if not v or ph == "plan" and not snap.exists():
+            sys.exit(f"sdlc: no recorded {ph} round to diff against: run `sdlc.py council record {ph}` first.")
+        if ph == "review":
+            print(git(root, "diff", f"{v['head']}..HEAD", timeout=30) or "")
+            return
+        plan = s["_dir"] / "plan.md"
+        cur = plan.read_text().splitlines(keepends=True) if plan.exists() else []
+        sys.stdout.writelines(difflib.unified_diff(snap.read_text().splitlines(keepends=True), cur,
+                                                   f"plan.md (round {v['round']})", "plan.md"))
+        return
     if not f.exists():
         sys.exit(f"sdlc: write {f.relative_to(root)} from the round template in {COUNCIL_REF} first.")
     rnd, errs = parse_round(f.read_text(), s.get("track", "full"))
@@ -1444,6 +1458,8 @@ def cmd_council(a) -> None:
     entry = {"round": rnd["round"], "verdict": rnd["verdict"], "at": now()}
     if ph == "plan":
         entry["sha256"] = sha(plan)
+        snap.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(plan, snap)
     else:
         entry["head"] = git(root, "rev-parse", "HEAD")
     s.setdefault("verdicts", {})[ph] = entry
@@ -1505,6 +1521,8 @@ def main(argv: list[str] | None = None) -> None:
     co = sub.add_parser("council", help="validate a council round and record its verdict")
     cs = co.add_subparsers(dest="action", required=True)
     cs.add_parser("record", help="check the latest round of council-<phase>.md and store the verdict") \
+        .add_argument("phase", choices=COUNCIL_PHASES)
+    cs.add_parser("diff", help="what changed since the last recorded round, for a delta re-review") \
         .add_argument("phase", choices=COUNCIL_PHASES)
     a = p.parse_args(argv)
     {"new": cmd_new, "status": cmd_status, "approve": cmd_approve,

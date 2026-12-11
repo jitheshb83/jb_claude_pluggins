@@ -183,7 +183,7 @@ class LedgerProofTest(CouncilBase):
         self.assertEqual(self.record().returncode, 0)
 
 
-class GateTest(CouncilBase):
+class Flow(CouncilBase):
     def setUp(self):
         super().setUp()
         self.start()
@@ -205,6 +205,8 @@ class GateTest(CouncilBase):
         cli(self.repo, "approve", "build", "--evidence", "unittest: 1 passed")
         (self.d / "review.md").write_text("# Review\n## Verdict: PASS\n")
 
+
+class GateTest(Flow):
     def test_approve_plan_needs_verdict_for_current_sha(self):
         r = self.approve("plan", "--note", "user: yes")
         self.assertNotEqual(r.returncode, 0)
@@ -258,6 +260,28 @@ class GateTest(CouncilBase):
         self.assertIn("--note", self.approve("review").stderr)
         r = self.approve("review", "--note", "user: ship it, A1 deferred")
         self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class DiffTest(Flow):
+    def diff(self, phase):
+        return cli(self.repo, "council", "diff", phase, check=False)
+
+    def test_plan_diff_against_snapshot(self):
+        self.assertIn("no recorded plan round", self.diff("plan").stderr)
+        self.clean_round()
+        (self.d / "plan.md").write_text(GOOD_PLAN_NODIAG.replace("1. do it", "1. do it v2"))
+        out = self.diff("plan").stdout
+        self.assertIn("-1. do it\n", out)
+        self.assertIn("+1. do it v2\n", out)
+
+    def test_review_diff_since_round_head(self):
+        self.to_review()
+        self.clean_round("review")
+        (self.repo / "app.py").write_text("x = 3\n")
+        sh(self.repo, "git", "commit", "-qam", "fix: x")
+        out = self.diff("review").stdout
+        self.assertIn("-x = 2", out)
+        self.assertIn("+x = 3", out)
 
 
 if __name__ == "__main__":
