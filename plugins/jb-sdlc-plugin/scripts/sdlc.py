@@ -21,12 +21,29 @@ import re
 import shutil
 import subprocess
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 PHASES = ["spec", "plan", "build", "review", "ship"]
 ARTIFACT = {"spec": "spec.md", "plan": "plan.md", "review": "review.md"}
 TRACKS = ("lite", "full")  # lite: ACs live in plan.md, no separate spec gate
 BASE_BRANCHES = {"main", "master"}
+
+
+def _r(agent: str, model: str, effort: str, max_turns: int) -> dict:
+    return {"agent": agent, "model": model, "effort": effort, "max_turns": max_turns}
+
+
+# Aliases only. Opus is reserved for the full-track judge, at medium effort.
+# The lite routes of scout, builder and reviewer must equal their agents' frontmatter.
+ROUTES = {
+    "scout": {t: _r("sdlc-scout", "haiku", "low", 30) for t in TRACKS},
+    "builder": {"lite": _r("sdlc-builder", "sonnet", "medium", 120), "full": _r("sdlc-builder", "sonnet", "high", 120)},
+    "reviewer": {t: _r("sdlc-reviewer", "sonnet", "high", 40) for t in TRACKS},
+    "seat": {"lite": _r("sdlc-reviewer", "sonnet", "medium", 40), "full": _r("sdlc-reviewer", "sonnet", "high", 40)},
+    "judge": {"lite": _r("sdlc-reviewer", "sonnet", "high", 40), "full": _r("sdlc-reviewer", "opus", "medium", 40)},
+    "conformance": {t: _r("sdlc-reviewer", "sonnet", "medium", 40) for t in TRACKS},
+}
 SDLC_DIR = Path("docs") / "sdlc"
 
 
@@ -527,6 +544,189 @@ def slugify(text: str) -> str:
     return s[:48].rstrip("-") or "feature"
 
 
+# ------------------------------------------------------------------- vault
+
+RATIONALE = "rationale: "
+VAULT_FILES = {"context": "# Context\n", "decisions": "# Decisions\n", "progress": "# Progress\n"}
+
+
+def ledger_dir(root: Path, state: dict) -> Path | None:
+    """Local-only activity ledger: in the git dir, so raw records are never committed."""
+    gd = git(root, "rev-parse", "--git-common-dir")
+    return (root / gd / "sdlc-vault" / state["_dir"].name) if gd else None
+
+
+def append_activity(root: Path, state: dict, record: dict) -> None:
+    d = ledger_dir(root, state)
+    if d:
+        d.mkdir(parents=True, exist_ok=True)
+        with (d / "activity.jsonl").open("a") as f:
+            f.write(json.dumps(record) + "\n")
+
+
+def scaffold_vault(root: Path, state: dict) -> None:
+    v = state["_dir"] / "vault"
+    v.mkdir(exist_ok=True)
+    for kind, head in VAULT_FILES.items():
+        if not (v / f"{kind}.md").exists():
+            (v / f"{kind}.md").write_text(head)
+    d = ledger_dir(root, state)
+    if d:
+        d.mkdir(parents=True, exist_ok=True)
+
+
+def vault_note(state: dict, kind: str, text: str) -> Path:
+    """Append a timestamped bullet to vault/<kind>.md, creating the vault for older features."""
+    v = state["_dir"] / "vault"
+    v.mkdir(exist_ok=True)
+    f = v / f"{kind}.md"
+    if not f.exists():
+        f.write_text(VAULT_FILES[kind])
+    with f.open("a") as fh:
+        fh.write(f"- {now()} {' '.join(text.split())}\n")
+    return f
+
+
+TOKEN_KEYS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+PRICE_KEYS = dict(zip(TOKEN_KEYS, ("input", "output", "cache_creation", "cache_read")))
+BUDGET_KEYS = TOKEN_KEYS[:3]  # cache reads dominate the total at a tenth of the input price, so they aren't budgeted
+
+
+def load_config() -> dict:
+    """User settings (prices, budgets) from SDLC_CONFIG or ~/.claude/sdlc.json; {} if absent or invalid."""
+    p = Path(os.environ.get("SDLC_CONFIG") or Path.home() / ".claude" / "sdlc.json")
+    try:
+        c = json.loads(p.read_text(), parse_float=Decimal)
+    except (OSError, ValueError):
+        return {}
+    return c if isinstance(c, dict) else {}
+
+
+def cost_usd(messages: list[dict], prices: dict) -> Decimal | None:
+    """Sum of tokens x price_per_mtok of the longest price key in each model id; None when any price is unknown.
+    Messages with no usage at all (`<synthetic>`) are skipped."""
+    total = Decimal(0)
+    msgs = [m for m in messages or [] if not (isinstance(m.get("usage"), dict)
+                                              and not any(m["usage"].get(k) for k in TOKEN_KEYS))]
+    for m in msgs or [None]:
+        model = str((m or {}).get("model") or "").casefold()
+        keys = [k for k in (prices or {}) if k and k.casefold() in model]
+        rate = prices[max(keys, key=len)] if keys else None
+        use = (m or {}).get("usage")
+        if not isinstance(rate, dict) or not isinstance(use, dict):
+            return None
+        for k, pk in PRICE_KEYS.items():
+            n = use.get(k) or 0
+            if n and not isinstance(rate.get(pk), (int, Decimal)):
+                return None
+            total += Decimal(n) * Decimal(rate.get(pk) or 0) / 1_000_000
+    return total.quantize(Decimal("0.000001"))
+
+
+def ledger_records(root: Path, state: dict) -> list[dict]:
+    d = ledger_dir(root, state)
+    f = d / "activity.jsonl" if d else None
+    out = []
+    for ln in (f.read_text().splitlines() if f and f.exists() else []):
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(r, dict) and r.get("kind") in ("agent", "coordinator"):
+            out.append(r)
+    return out
+
+
+def _sum(records: list[dict]) -> dict:
+    acc: dict = {"runs": len(records), "tokens": 0, **{k: 0 for k in TOKEN_KEYS}, "budget_tokens_used": 0,
+                 "cost_usd": None}
+    for r in records:
+        for k in TOKEN_KEYS:
+            n = r.get(k) if isinstance(r.get(k), int) else 0
+            acc[k] += n
+            acc["tokens"] += n
+            acc["budget_tokens_used"] += n if k in BUDGET_KEYS else 0
+        try:
+            if r.get("cost_usd") is not None:
+                acc["cost_usd"] = (acc["cost_usd"] or Decimal(0)) + Decimal(str(r["cost_usd"]))
+        except ArithmeticError:
+            pass
+    acc["cost_usd"] = None if acc["cost_usd"] is None else str(acc["cost_usd"])
+    return acc
+
+
+def ledger_totals(root: Path, state: dict) -> dict:
+    recs = ledger_records(root, state)
+    out = {"total": _sum(recs)}
+    for key in ("phase", "agent"):
+        groups: dict[str, list] = {}
+        for r in recs:
+            groups.setdefault(str(r.get(key)), []).append(r)
+        out[f"by_{key}"] = {g: _sum(rs) for g, rs in groups.items()}
+    return out
+
+
+def budget(root: Path, state: dict, totals: dict | None = None) -> dict:
+    """Spend against the track's budget_tokens / budget_usd from the config; limits are None when unset."""
+    cfg, track = load_config(), state.get("track", "full")
+    total = (totals or ledger_totals(root, state))["total"]
+
+    def limit(key: str):
+        v = cfg.get(key)
+        v = v.get(track) if isinstance(v, dict) else None
+        return v if isinstance(v, (int, Decimal)) and not isinstance(v, bool) else None
+    tokens, usd = limit("budget_tokens"), limit("budget_usd")
+    return {**{k: total[k] for k in ("tokens", *TOKEN_KEYS, "budget_tokens_used", "cost_usd")},
+            "budget_tokens": None if tokens is None else int(tokens),
+            "budget_usd": None if usd is None else Decimal(usd)}
+
+
+def spend(root: Path, state: dict) -> dict:
+    b = budget(root, state)
+    out = {k: b[k] for k in ("tokens", *TOKEN_KEYS, "budget_tokens_used", "cost_usd")}
+    if b["budget_tokens"] is not None:
+        out.update(budget_tokens=b["budget_tokens"],
+                   tokens_left=max(0, b["budget_tokens"] - b["budget_tokens_used"]))
+    if b["budget_usd"] is not None:
+        out["budget_usd"] = f"{b['budget_usd']:f}"
+        if b["cost_usd"] is not None:
+            out["usd_left"] = str(max(Decimal(0), b["budget_usd"] - Decimal(b["cost_usd"])))
+    return out
+
+
+def vault_tail(state: dict, kind: str, n: int = 3) -> list[str]:
+    f = state["_dir"] / "vault" / f"{kind}.md"
+    return [ln[2:] for ln in (f.read_text().splitlines() if f.exists() else []) if ln.startswith("- ")][-n:]
+
+
+def over_budget(cwd: Path) -> str | None:
+    """Why the next Agent spawn needs the user's OK, or None: the active feature reached its budget."""
+    root = repo_root(cwd)
+    s = active_feature(root) if root else None
+    if not s or s.get("_corrupt") or s.get("_missing"):
+        return None
+    b = budget(root, s)
+    if b["budget_tokens"] is not None and b["budget_tokens_used"] >= b["budget_tokens"]:
+        spent = f"spent {b['budget_tokens_used']} of {b['budget_tokens']} tokens (cache reads excluded)"
+    elif b["budget_usd"] is not None and b["cost_usd"] is not None and Decimal(b["cost_usd"]) >= b["budget_usd"]:
+        spent = f"spent ${b['cost_usd']} of ${b['budget_usd']:f}"
+    else:
+        return None
+    return (f"SDLC budget for '{s['title']}' ({s.get('track', 'full')} track): {spent}. Allow to spawn this "
+            f"agent anyway; see `sdlc.py vault cost`.")
+
+
+def rationale(state: dict) -> str | None:
+    for h in state.get("history", []):
+        if str(h.get("event", "")).startswith(RATIONALE):
+            return h["event"][len(RATIONALE):]
+    f = state["_dir"] / "vault" / "progress.md"
+    for ln in (f.read_text().splitlines() if f.exists() else []):
+        if RATIONALE in ln and EVIDENCE_REF.search(ln.split(RATIONALE, 1)[1]):
+            return ln.split(RATIONALE, 1)[1]
+    return None
+
+
 def _valid_state(s) -> bool:
     return (isinstance(s, dict) and isinstance(s.get("title"), str) and isinstance(s.get("branch"), str)
             and isinstance(s.get("approvals", {}), dict))
@@ -788,12 +988,16 @@ def _feature_or_die(root: Path) -> dict:
                  f"tree. Ask the user to restore it: git checkout HEAD -- {s['_dir'].relative_to(root)}")
     if not s:
         sys.exit(f"sdlc: no active feature for branch '{current_branch(root)}'. "
-                 f"Start one with `sdlc.py new \"<title>\"`.")
+                 f"Start one with `sdlc.py new \"<title>\" --why \"<evidence>\"`.")
     return s
 
 
 def cmd_new(a) -> None:
     root = _root_or_die()
+    why = " ".join(a.why.split())
+    if not EVIDENCE_REF.search(why):
+        sys.exit("sdlc: --why must cite evidence for the track (file count, risk triggers) as path:line "
+                 "or a `command`.")
     slug = a.slug or slugify(a.title)
     branch = current_branch(root)
     base = a.base or (branch if branch in BASE_BRANCHES else default_base(root))
@@ -837,9 +1041,12 @@ def cmd_new(a) -> None:
     else:
         (d / "plan.md").write_text(PLAN_LITE_TEMPLATE.format(title=a.title))
     state = {"title": a.title, "slug": slug, "track": a.track, "branch": branch, "base": base,
-             "created": now(), "approvals": {}, "history": [{"at": now(), "event": "created"}],
+             "created": now(), "approvals": {},
+             "history": [{"at": now(), "event": "created"}, {"at": now(), "event": f"{RATIONALE}{why}"}],
              "_dir": d}
     save(state)
+    scaffold_vault(root, state)
+    vault_note(state, "progress", f"track {a.track}: {why}")
     save_baseline(root, state)
     set_registry(root, branch, str(d.relative_to(root)))
     print(json.dumps({"dir": str(d.relative_to(root)), "branch": branch, "base": base,
@@ -851,10 +1058,15 @@ def _status(s: dict, root: Path) -> dict:
     for ph in PHASES:
         a = s.get("approvals", {}).get(ph)
         gates[ph] = "approved" if approval_valid(s, ph) else ("stale" if a else "open")
-    return {"title": s["title"], "track": s.get("track", "full"),
-            "dir": str(s["_dir"].relative_to(root)), "branch": s.get("branch"),
-            "base": s.get("base"), "phase": phase(s), "gates": gates,
-            "evidence": s.get("approvals", {}).get("build", {}).get("evidence")}
+    why = rationale(s)
+    out = {"title": s["title"], "track": s.get("track", "full"),
+           "dir": str(s["_dir"].relative_to(root)), "branch": s.get("branch"),
+           "base": s.get("base"), "phase": phase(s), "gates": gates,
+           "evidence": s.get("approvals", {}).get("build", {}).get("evidence"), "rationale": why,
+           "progress": vault_tail(s, "progress"), "spend": spend(root, s)}
+    if not why and out["phase"] != "done":
+        out["flags"] = ["no track rationale: record one with `sdlc.py vault note progress \"rationale: ...\"`"]
+    return out
 
 
 def cmd_status(a) -> None:
@@ -864,7 +1076,7 @@ def cmd_status(a) -> None:
         _feature_or_die(root)
     if not s:
         print(json.dumps({"active": None, "branch": current_branch(root),
-                          "features": [_status(f, root) for f in all_features(root)][-5:]}, indent=2))
+                          "features": [_status(f, root) for f in all_features(root)[-5:]]}, indent=2))
         return
     print(json.dumps(_status(s, root), indent=2))
 
@@ -1028,6 +1240,32 @@ def cmd_abandon(a) -> None:
     print(f"abandoned the SDLC feature on '{branch}'")
 
 
+def cmd_vault(a) -> None:
+    root = _root_or_die()
+    s = _feature_or_die(root)
+    if a.action == "note":
+        print(vault_note(s, a.kind, a.text).relative_to(root))
+    elif a.action == "log":
+        append_activity(root, s, {"ts": now(), "kind": "event", "phase": phase(s),
+                                  "event": " ".join(a.event.split())[:200]})
+    elif a.action == "cost":
+        print(json.dumps(ledger_totals(root, s), indent=1))
+    else:
+        for kind in VAULT_FILES:
+            f = s["_dir"] / "vault" / f"{kind}.md"
+            if f.exists():
+                print(f.read_text().rstrip())
+
+
+def cmd_route(a) -> None:
+    track = a.track
+    if not track:
+        root = repo_root(Path.cwd())
+        s = active_feature(root) if root else None
+        track = (s or {}).get("track")
+    print(json.dumps(ROUTES[a.role][track or "lite"]))
+
+
 def cmd_check_branch(a) -> None:
     root = _root_or_die()
     s = active_feature(root)
@@ -1046,6 +1284,7 @@ def main(argv: list[str] | None = None) -> None:
     n.add_argument("--base")
     n.add_argument("--track", choices=TRACKS, default="lite")
     n.add_argument("--no-pull", action="store_true", help="skip `git pull --ff-only` of the base")
+    n.add_argument("--why", required=True, help="track rationale with evidence (path:line or `command`)")
     tr = sub.add_parser("track", help="switch the active feature between lite and full")
     tr.add_argument("track", choices=TRACKS)
     tr.add_argument("--note", help="the user's words (required to drop to lite)")
@@ -1066,10 +1305,22 @@ def main(argv: list[str] | None = None) -> None:
     cd.add_argument("files", nargs="*")
     cb = sub.add_parser("check-branch", help="exit non-zero if this branch is stale/base")
     cb.add_argument("--base")
+    v = sub.add_parser("vault", help="the feature's context vault and activity ledger")
+    vs = v.add_subparsers(dest="action", required=True)
+    vn = vs.add_parser("note", help="append a timestamped bullet to vault/<kind>.md")
+    vn.add_argument("kind", choices=list(VAULT_FILES))
+    vn.add_argument("text")
+    vs.add_parser("log", help="append an event to the local activity ledger").add_argument("event")
+    vs.add_parser("show", help="print the vault notes")
+    vs.add_parser("cost", help="ledger totals: overall, per phase and per agent")
+    rt = sub.add_parser("route", help="print {agent, model, effort, max_turns} for a role")
+    rt.add_argument("role", choices=list(ROUTES))
+    rt.add_argument("--track", choices=TRACKS, help="default: the active feature's track, else lite")
     a = p.parse_args(argv)
     {"new": cmd_new, "status": cmd_status, "approve": cmd_approve,
      "reopen": cmd_reopen, "track": cmd_track, "revert-drift": cmd_revert_drift, "abandon": cmd_abandon,
-     "check-diagrams": cmd_check_diagrams, "check-branch": cmd_check_branch}[a.cmd](a)
+     "check-diagrams": cmd_check_diagrams, "check-branch": cmd_check_branch, "vault": cmd_vault,
+     "route": cmd_route}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ session's git hooks (push, commit, base-branch moves), drift detection after eve
 state-integrity checks. This gate only adds what those can't see before a tool runs:
 
 Edit/Write/MultiEdit/NotebookEdit
-  docs/sdlc/*/state.json        -> always refused; only sdlc.py writes approvals
+  docs/sdlc/*/state.json, docs/sdlc/*/vault/**, .git/sdlc-*/** -> refused to edit tools; only sdlc.py writes them
   code outside docs/sdlc        -> refused until the branch's spec+plan are approved
 Bash (pattern checks, not a shell parser; a plain `git -C <dir> push|commit` is judged on <dir>)
   git push (plain, not forced, not to main/master), gh pr create|new, gh release create|new
@@ -20,9 +20,9 @@ Bash (pattern checks, not a shell parser; a plain `git -C <dir> push|commit` is 
                                    CLAUDECODE/SDLC_* assignments, env -i/-u, HOME or uv cache vars for git
   git commit                    -> refused with unquoted words the shell may expand, on main/master or a merged
                                    branch, or for code before plan approval; else a plain one asks (not if SDLC_ALLOW_PUSH=1)
+Agent                           -> "ask" once the feature's ledger reaches its track budget (~/.claude/sdlc.json)
 
-Exit 0 allows, exit 2 refuses (stderr goes to Claude). SDLC_GATES=off disables.
-On an internal error it refuses git/gh commands and allows everything else.
+Exit 0 allows, exit 2 refuses (stderr to Claude); SDLC_GATES=off disables; an internal error refuses git/gh only.
 """
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import sdlc  # noqa: E402
-from publish import EXPANDS_MSG, ask_commit, ask_publish, commit_expands, commit_target, in_target  # noqa: E402
+from publish import EXPANDS_MSG, ask, ask_commit, ask_publish, commit_expands, commit_target, in_target  # noqa: E402
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 _RAW = ""
@@ -118,8 +118,8 @@ def mask_quotes(text: str) -> str:
 
 def path_block(path: Path) -> str | None:
     """Why an Edit/Write to `path` must be refused, or None."""
-    if ".git" in path.parts and path.name.startswith("sdlc-"):
-        return f"{path.name} is SDLC gate state in the git dir; only sdlc.py writes it."
+    if ".git" in (ps := [p.casefold() for p in path.parts]) and (ps[-1].startswith("sdlc-") or "sdlc-vault" in ps):
+        return f"{path.name} is SDLC gate state in the git dir; only sdlc.py (and `sdlc.py vault log`) writes it."
     root = sdlc.repo_root(path)
     if not root:
         return None
@@ -128,8 +128,8 @@ def path_block(path: Path) -> str | None:
     except ValueError:
         return None
     in_sdlc = [p.casefold() for p in rel.parts[:2]] == [p.casefold() for p in sdlc.SDLC_DIR.parts]
-    if in_sdlc and rel.name.casefold() == "state.json":
-        return (f"{rel} records approvals and is written only by `sdlc.py approve`. "
+    if in_sdlc and (rel.name.casefold() == "state.json" or [p.casefold() for p in rel.parts[3:4]] == ["vault"]):
+        return (f"{rel} is written only by `sdlc.py approve` (state) or `sdlc.py vault note` (vault). "
                 f"Approvals come from the user, never from editing state.")
     feat = sdlc.active_feature(root)
     if feat and in_sdlc and rel.name.casefold() in ("plan.md", "spec.md") \
@@ -233,12 +233,12 @@ def main() -> None:
     cwd = Path(event.get("cwd") or os.getcwd())
     if tool == "Bash":
         gate_bash(inp.get("command", ""), cwd)
+    elif tool == "Agent" and (reason := sdlc.over_budget(cwd)):
+        ask(reason)
     elif tool in EDIT_TOOLS:
         fp = inp.get("file_path") or inp.get("notebook_path")
-        if fp:
-            reason = path_block((cwd / os.path.expanduser(fp)).resolve())
-            if reason:
-                block(reason)
+        if fp and (reason := path_block((cwd / os.path.expanduser(fp)).resolve())):
+            block(reason)
 
 
 if __name__ == "__main__":

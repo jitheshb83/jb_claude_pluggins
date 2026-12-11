@@ -1,6 +1,6 @@
 ---
 name: sdlc-review
-description: SDLC phase 4. Independent review of the feature branch against its plan and spec. Every track gets the sdlc-reviewer agent (Sonnet, high effort, fresh context); the full track adds the code-review skill, and security-review when relevant. Results go into review.md with a PASS or FAIL verdict. Use when the active SDLC feature is in the review phase, or the user asks to review the feature before shipping.
+description: SDLC phase 4. Independent review of the feature branch against its plan and spec. Every track gets the sdlc-reviewer agent (model/effort per `sdlc.py route reviewer`, fresh context); the full track adds the code-review skill, and security-review when relevant. Results go into review.md with a PASS or FAIL verdict. Use when the active SDLC feature is in the review phase, or the user asks to review the feature before shipping.
 ---
 
 # Phase 4: Review
@@ -20,7 +20,8 @@ agent first (subagents run in the background), then invoke the review skills
 while it works, and collect everything before step 4.
 
 1. **Conformance and quality, on every track.** Spawn the `sdlc-reviewer`
-   agent with the feature directory and base branch. It runs the suite and
+   agent with the feature directory and base branch, and the model and
+   effort from `sdlc.py route reviewer`. It runs the suite and
    returns AC and findings tables. For a diff spanning separate areas, such
    as a backend and the Android app, spawn one reviewer per area in the same
    message.

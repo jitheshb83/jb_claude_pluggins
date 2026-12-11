@@ -35,6 +35,8 @@ def sh(cwd, *args, check=True):
 
 
 def cli(cwd, *args, check=True):
+    if args[:1] == ("new",) and "--why" not in args:
+        args = (*args, "--why", "app.py:1 one file, no risk triggers")
     return sh(cwd, sys.executable, str(CLI), *args, check=check)
 
 

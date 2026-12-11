@@ -16,7 +16,7 @@ this phase runs at high effort. The hook blocks code edits outside
 Planning runs read-only. Writing code before approval is what the gates
 exist to prevent, so use Claude Code's own mechanism first:
 
-1. Run `sdlc.py new` (or `status`) **before** entering plan mode. Plan
+1. Run `sdlc.py new --why "<evidence>"` (or `status`) **before** entering plan mode. Plan
    mode refuses writes.
 2. If the `EnterPlanMode` tool is available (interactive sessions), call
    it. Scouts (read-only), file reads and `AskUserQuestion` all work inside
@@ -32,7 +32,8 @@ exist to prevent, so use Claude Code's own mechanism first:
 1. **Inputs.** On the full track, read the approved `spec.md`; if it's
    wrong, `sdlc.py reopen spec` and go back. On the lite track, the user's
    request is the spec.
-2. **Map the code cheaply.** Spawn `sdlc-scout` (Haiku) unless the spec
+2. **Map the code cheaply.** Spawn `sdlc-scout`, with the model and effort
+   from `sdlc.py route scout`, unless the spec
    phase already did. If the feature spans separate areas, for example a
    Python backend and the Kotlin app, or a plugin and its MCP server, spawn
    **one scout per area in the same message** so they run in parallel.

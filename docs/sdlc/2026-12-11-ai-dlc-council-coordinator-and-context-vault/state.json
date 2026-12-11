@@ -1,0 +1,68 @@
+{
+  "title": "AI-DLC council, coordinator and context vault",
+  "slug": "ai-dlc-council-coordinator-and-context-vault",
+  "track": "full",
+  "branch": "feature/ai-dlc-council-coordinator-and-context-vault",
+  "base": "main",
+  "created": "2026-12-11T11:40:23+01:00",
+  "approvals": {
+    "spec": {
+      "at": "2026-12-11T11:53:33+01:00",
+      "note": "User: 'Looks good to me' (Part A spec incl. Opus-minimal routing)",
+      "sha256": "50c72c9dd116d35c2b5b3ae1c0ff20f17ad69e423da7263ca4c426c672d75ca8"
+    },
+    "plan": {
+      "at": "2026-12-11T12:11:50+01:00",
+      "note": "User: 'Approve this' (Part A plan, single builder)",
+      "sha256": "92797b6aa760edc021b6658552d3f699f6cf8f57a49e5272829ec39c572f7443"
+    },
+    "build": {
+      "at": "2026-12-11T13:22:43+01:00",
+      "note": "",
+      "evidence": "fix round 1 (7f90b7b): python3 -m unittest discover -s plugins/jb-sdlc-plugin/tests -q: Ran 211 tests OK (skipped=1), re-run in main session; claude plugin validate: passed (builder); post-install live check pending (session runs cached 0.2.0)"
+    },
+    "review": {
+      "at": "2026-12-11T13:24:01+01:00",
+      "note": "14 fixed (F1-F5, N1-N9), 1 dropped (N10), 2 follow-ups for part B",
+      "sha256": "f6e7443ca2b6881b947726e5c361adec293bad567f85e4b182da20ac582493c7"
+    },
+    "ship": {
+      "at": "2026-12-11T13:24:17+01:00",
+      "note": ""
+    }
+  },
+  "history": [
+    {
+      "at": "2026-12-11T11:40:23+01:00",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-11T11:53:33+01:00",
+      "event": "approved spec"
+    },
+    {
+      "at": "2026-12-11T12:11:50+01:00",
+      "event": "approved plan"
+    },
+    {
+      "at": "2026-12-11T12:49:47+01:00",
+      "event": "approved build"
+    },
+    {
+      "at": "2026-12-11T12:54:54+01:00",
+      "event": "reopened build: review fixes round 1: user approved F1-F4, F5 exclude cache reads, nits N1 N2 N3 N4 N5 N6 N7 N8 N9"
+    },
+    {
+      "at": "2026-12-11T13:22:43+01:00",
+      "event": "approved build"
+    },
+    {
+      "at": "2026-12-11T13:24:01+01:00",
+      "event": "approved review"
+    },
+    {
+      "at": "2026-12-11T13:24:17+01:00",
+      "event": "approved ship"
+    }
+  ]
+}
