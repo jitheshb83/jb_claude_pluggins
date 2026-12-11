@@ -527,6 +527,35 @@ def slugify(text: str) -> str:
     return s[:48].rstrip("-") or "feature"
 
 
+# ------------------------------------------------------------------- vault
+
+RATIONALE = "rationale: "
+VAULT_FILES = {"context": "# Context\n", "decisions": "# Decisions\n", "progress": "# Progress\n"}
+
+
+def vault_note(state: dict, kind: str, text: str) -> Path:
+    """Append a timestamped bullet to vault/<kind>.md, creating the vault for older features."""
+    v = state["_dir"] / "vault"
+    v.mkdir(exist_ok=True)
+    f = v / f"{kind}.md"
+    if not f.exists():
+        f.write_text(VAULT_FILES[kind])
+    with f.open("a") as fh:
+        fh.write(f"- {now()} {' '.join(text.split())}\n")
+    return f
+
+
+def rationale(state: dict) -> str | None:
+    for h in state.get("history", []):
+        if str(h.get("event", "")).startswith(RATIONALE):
+            return h["event"][len(RATIONALE):]
+    f = state["_dir"] / "vault" / "progress.md"
+    for ln in (f.read_text().splitlines() if f.exists() else []):
+        if RATIONALE in ln and EVIDENCE_REF.search(ln.split(RATIONALE, 1)[1]):
+            return ln.split(RATIONALE, 1)[1]
+    return None
+
+
 def _valid_state(s) -> bool:
     return (isinstance(s, dict) and isinstance(s.get("title"), str) and isinstance(s.get("branch"), str)
             and isinstance(s.get("approvals", {}), dict))
@@ -794,6 +823,10 @@ def _feature_or_die(root: Path) -> dict:
 
 def cmd_new(a) -> None:
     root = _root_or_die()
+    why = " ".join(a.why.split())
+    if not EVIDENCE_REF.search(why):
+        sys.exit("sdlc: --why must cite evidence for the track (file count, risk triggers) as path:line "
+                 "or a `command`.")
     slug = a.slug or slugify(a.title)
     branch = current_branch(root)
     base = a.base or (branch if branch in BASE_BRANCHES else default_base(root))
@@ -837,9 +870,11 @@ def cmd_new(a) -> None:
     else:
         (d / "plan.md").write_text(PLAN_LITE_TEMPLATE.format(title=a.title))
     state = {"title": a.title, "slug": slug, "track": a.track, "branch": branch, "base": base,
-             "created": now(), "approvals": {}, "history": [{"at": now(), "event": "created"}],
+             "created": now(), "approvals": {},
+             "history": [{"at": now(), "event": "created"}, {"at": now(), "event": f"{RATIONALE}{why}"}],
              "_dir": d}
     save(state)
+    vault_note(state, "progress", f"track {a.track}: {why}")
     save_baseline(root, state)
     set_registry(root, branch, str(d.relative_to(root)))
     print(json.dumps({"dir": str(d.relative_to(root)), "branch": branch, "base": base,
@@ -851,10 +886,14 @@ def _status(s: dict, root: Path) -> dict:
     for ph in PHASES:
         a = s.get("approvals", {}).get(ph)
         gates[ph] = "approved" if approval_valid(s, ph) else ("stale" if a else "open")
-    return {"title": s["title"], "track": s.get("track", "full"),
-            "dir": str(s["_dir"].relative_to(root)), "branch": s.get("branch"),
-            "base": s.get("base"), "phase": phase(s), "gates": gates,
-            "evidence": s.get("approvals", {}).get("build", {}).get("evidence")}
+    why = rationale(s)
+    out = {"title": s["title"], "track": s.get("track", "full"),
+           "dir": str(s["_dir"].relative_to(root)), "branch": s.get("branch"),
+           "base": s.get("base"), "phase": phase(s), "gates": gates,
+           "evidence": s.get("approvals", {}).get("build", {}).get("evidence"), "rationale": why}
+    if not why:
+        out["flags"] = ["no track rationale: record one with `sdlc.py vault note progress \"rationale: ...\"`"]
+    return out
 
 
 def cmd_status(a) -> None:
@@ -1046,6 +1085,7 @@ def main(argv: list[str] | None = None) -> None:
     n.add_argument("--base")
     n.add_argument("--track", choices=TRACKS, default="lite")
     n.add_argument("--no-pull", action="store_true", help="skip `git pull --ff-only` of the base")
+    n.add_argument("--why", required=True, help="track rationale with evidence (path:line or `command`)")
     tr = sub.add_parser("track", help="switch the active feature between lite and full")
     tr.add_argument("track", choices=TRACKS)
     tr.add_argument("--note", help="the user's words (required to drop to lite)")

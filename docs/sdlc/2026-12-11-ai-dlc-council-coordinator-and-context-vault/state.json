@@ -1,0 +1,34 @@
+{
+  "title": "AI-DLC council, coordinator and context vault",
+  "slug": "ai-dlc-council-coordinator-and-context-vault",
+  "track": "full",
+  "branch": "feature/ai-dlc-council-coordinator-and-context-vault",
+  "base": "main",
+  "created": "2026-12-11T11:40:23+01:00",
+  "approvals": {
+    "spec": {
+      "at": "2026-12-11T11:53:33+01:00",
+      "note": "User: 'Looks good to me' (Part A spec incl. Opus-minimal routing)",
+      "sha256": "50c72c9dd116d35c2b5b3ae1c0ff20f17ad69e423da7263ca4c426c672d75ca8"
+    },
+    "plan": {
+      "at": "2026-12-11T12:11:50+01:00",
+      "note": "User: 'Approve this' (Part A plan, single builder)",
+      "sha256": "92797b6aa760edc021b6658552d3f699f6cf8f57a49e5272829ec39c572f7443"
+    }
+  },
+  "history": [
+    {
+      "at": "2026-12-11T11:40:23+01:00",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-11T11:53:33+01:00",
+      "event": "approved spec"
+    },
+    {
+      "at": "2026-12-11T12:11:50+01:00",
+      "event": "approved plan"
+    }
+  ]
+}
