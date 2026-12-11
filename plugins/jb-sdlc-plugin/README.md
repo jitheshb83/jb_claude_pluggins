@@ -341,7 +341,6 @@ drifts from the lite-track route.
 | `sdlc-ship` skill | session, `low` | Branch check, version bump, `pr.md`, a final **local** commit, then the push and PR commands, which Claude runs only if you confirm each one. |
 | `sdlc-scout` agent | **haiku**, `low`, 30 turns, no CLAUDE.md | Read-only code locator, used instead of the built-in Explore (which runs on Opus). |
 | `sdlc-builder` agent | **sonnet**, `medium` (`high` on full track), 120 turns | Test-first implementation in an isolated context. |
-| `sdlc-reviewer` agent | **sonnet**, `high`, 40 turns | Fresh-context review against the ACs and plan, tests and private-data leaks. The review phase now uses the council instead. |
 | `sdlc-seat` agent | **sonnet**, `medium` (`high` on full track), 40 turns | Read-only council seat: one lens, a cited findings table and `Seat verdict: APPROVE\|REVISE`. |
 | `sdlc-judge` agent | **sonnet**, `high` (**opus**, `medium` on full track), 20 turns | Reconciles anonymised seats into a cited must-fix list and `Judge verdict: APPROVE\|REVISE`; drops uncited findings. |
 | `hooks/route.py` | UserPromptSubmit | Adds one context line pointing development prompts at `sdlc`, and announces the active feature and phase. |

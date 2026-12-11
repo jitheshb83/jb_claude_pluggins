@@ -1,13 +1,17 @@
 """Conformance, generated PR body and merge marker (AI-DLC part C1)."""
 import argparse
+import ast
 import contextlib
 import io
 import json
 import os
+import sys
 import unittest
 from unittest import mock
 
-from test_sdlc import CLI, Repo, cli, sdlc, sh
+from test_sdlc import CLI, PLUGIN, Repo, cli, sdlc, sh
+
+RETIRED = "sdlc-" + "reviewer"
 
 SPEC = "# Spec\n## Acceptance criteria\n- AC1: given a, then b\n- AC2: given c, then d\n## Decisions\n- none\n"
 PLAN = ("# Plan\n## Changes\n| File | Change |\n|---|---|\n| `app.py` | tweak x |\n"
@@ -580,6 +584,32 @@ class MergeTest(Feature):
     def test_cli_status_shows_unknown_with_gh_disabled(self):
         self.commit(**{"app.py": "x = 2\n"})
         self.assertEqual(json.loads(cli(self.repo, "status").stdout)["features"][-1]["merge"], "unknown")
+
+
+class RetireTest(Repo):
+    def test_roles_and_agent_removed(self):
+        for role in ("reviewer", "conformance"):
+            self.assertNotIn(role, sdlc.ROUTES)
+            r = cli(self.repo, "route", role, check=False)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("invalid choice", r.stderr)
+        self.assertFalse((PLUGIN / "agents" / f"{RETIRED}.md").exists())
+
+    def test_no_references_left(self):
+        hits = [str(f.relative_to(PLUGIN)) for f in PLUGIN.rglob("*")
+                if f.is_file() and "__pycache__" not in f.parts and RETIRED in f.read_text(errors="ignore")]
+        self.assertEqual(hits, [])
+
+    def test_stdlib_only(self):
+        local = {f.stem for d in ("scripts", "hooks", "githooks") for f in (PLUGIN / d).glob("*.py")}
+        for d in ("scripts", "hooks", "githooks"):
+            for f in (PLUGIN / d).glob("*.py"):
+                for node in ast.walk(ast.parse(f.read_text())):
+                    names = ([a.name for a in node.names] if isinstance(node, ast.Import)
+                             else [node.module] if isinstance(node, ast.ImportFrom) and not node.level else [])
+                    for name in names:
+                        top = name.split(".")[0]
+                        self.assertTrue(top in sys.stdlib_module_names or top in local, (f.name, name))
 
 
 class FixtureTest(Repo):

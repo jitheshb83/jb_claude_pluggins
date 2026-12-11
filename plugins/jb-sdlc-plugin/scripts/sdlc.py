@@ -41,15 +41,13 @@ LENSES = {"lite": ["correctness", "security/privacy"],
 
 
 # Aliases only. Opus is reserved for the full-track judge, at medium effort.
-# The lite routes of scout, builder, reviewer, seat and judge must equal their agents' frontmatter.
+# The lite routes of scout, builder, seat and judge must equal their agents' frontmatter.
 ROUTES = {
     "scout": {t: _r("sdlc-scout", "haiku", "low", 30) for t in TRACKS},
     "builder": {"lite": _r("sdlc-builder", "sonnet", "medium", 120), "full": _r("sdlc-builder", "sonnet", "high", 120)},
-    "reviewer": {t: _r("sdlc-reviewer", "sonnet", "high", 40) for t in TRACKS},
     "seat": {"lite": _r("sdlc-seat", "sonnet", "medium", 40, LENSES["lite"]),
              "full": _r("sdlc-seat", "sonnet", "high", 40, LENSES["full"])},
     "judge": {"lite": _r("sdlc-judge", "sonnet", "high", 20), "full": _r("sdlc-judge", "opus", "medium", 20)},
-    "conformance": {t: _r("sdlc-reviewer", "sonnet", "medium", 40) for t in TRACKS},
 }
 SDLC_DIR = Path("docs") / "sdlc"
 
