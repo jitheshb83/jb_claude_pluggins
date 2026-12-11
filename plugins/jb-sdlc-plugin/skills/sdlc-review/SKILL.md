@@ -20,7 +20,8 @@ agent first (subagents run in the background), then invoke the review skills
 while it works, and collect everything before step 4.
 
 1. **Conformance and quality, on every track.** Spawn the `sdlc-reviewer`
-   agent with the feature directory and base branch. It runs the suite and
+   agent with the feature directory and base branch, and the model and
+   effort from `sdlc.py route reviewer`. It runs the suite and
    returns AC and findings tables. For a diff spanning separate areas, such
    as a backend and the Android app, spawn one reviewer per area in the same
    message.

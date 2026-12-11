@@ -38,7 +38,7 @@ def _r(agent: str, model: str, effort: str, max_turns: int) -> dict:
 # The lite routes of scout, builder and reviewer must equal their agents' frontmatter.
 ROUTES = {
     "scout": {t: _r("sdlc-scout", "haiku", "low", 30) for t in TRACKS},
-    "builder": {t: _r("sdlc-builder", "sonnet", "medium", 120) for t in TRACKS},
+    "builder": {"lite": _r("sdlc-builder", "sonnet", "medium", 120), "full": _r("sdlc-builder", "sonnet", "high", 120)},
     "reviewer": {t: _r("sdlc-reviewer", "sonnet", "high", 40) for t in TRACKS},
     "seat": {"lite": _r("sdlc-reviewer", "sonnet", "medium", 40), "full": _r("sdlc-reviewer", "sonnet", "high", 40)},
     "judge": {"lite": _r("sdlc-reviewer", "sonnet", "high", 40), "full": _r("sdlc-reviewer", "opus", "medium", 40)},
@@ -673,6 +673,23 @@ def budget(root: Path, state: dict, totals: dict | None = None) -> dict:
             "cost_usd": total["cost_usd"], "budget_usd": limit("budget_usd")}
 
 
+def spend(root: Path, state: dict) -> dict:
+    b = budget(root, state)
+    out = {"tokens": b["tokens"], "cost_usd": b["cost_usd"]}
+    if b["budget_tokens"] is not None:
+        out.update(budget_tokens=b["budget_tokens"], tokens_left=max(0, b["budget_tokens"] - b["tokens"]))
+    if b["budget_usd"] is not None:
+        out["budget_usd"] = str(b["budget_usd"])
+        if b["cost_usd"] is not None:
+            out["usd_left"] = str(max(Decimal(0), b["budget_usd"] - Decimal(b["cost_usd"])))
+    return out
+
+
+def vault_tail(state: dict, kind: str, n: int = 3) -> list[str]:
+    f = state["_dir"] / "vault" / f"{kind}.md"
+    return [ln[2:] for ln in (f.read_text().splitlines() if f.exists() else []) if ln.startswith("- ")][-n:]
+
+
 def over_budget(cwd: Path) -> str | None:
     """Why the next Agent spawn needs the user's OK, or None: the active feature reached its budget."""
     root = repo_root(cwd)
@@ -962,7 +979,7 @@ def _feature_or_die(root: Path) -> dict:
                  f"tree. Ask the user to restore it: git checkout HEAD -- {s['_dir'].relative_to(root)}")
     if not s:
         sys.exit(f"sdlc: no active feature for branch '{current_branch(root)}'. "
-                 f"Start one with `sdlc.py new \"<title>\"`.")
+                 f"Start one with `sdlc.py new \"<title>\" --why \"<evidence>\"`.")
     return s
 
 
@@ -1036,7 +1053,8 @@ def _status(s: dict, root: Path) -> dict:
     out = {"title": s["title"], "track": s.get("track", "full"),
            "dir": str(s["_dir"].relative_to(root)), "branch": s.get("branch"),
            "base": s.get("base"), "phase": phase(s), "gates": gates,
-           "evidence": s.get("approvals", {}).get("build", {}).get("evidence"), "rationale": why}
+           "evidence": s.get("approvals", {}).get("build", {}).get("evidence"), "rationale": why,
+           "progress": vault_tail(s, "progress"), "spend": spend(root, s)}
     if not why:
         out["flags"] = ["no track rationale: record one with `sdlc.py vault note progress \"rationale: ...\"`"]
     return out

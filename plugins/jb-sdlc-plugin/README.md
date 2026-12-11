@@ -68,8 +68,9 @@ flowchart TD
 | `hooks/session.py` | SessionStart | Routes this session's git through `githooks/` (via `CLAUDE_ENV_FILE`; no repo or global config changes). |
 | `githooks/` | git hooks | `pre-push` refuses any push from a Claude session unless the gate just asked you and you confirmed (a one-shot, 60-second token bound to the branch and commit). `pre-commit` runs the fresh-branch check and refuses code commits before plan approval. `pre-merge-commit` refuses merges into the base, and `reference-transaction` refuses moving `main`/`master` anywhere except to `origin/<base>`, so `git pull` still works (clones in uv's git cache are exempt, see the threat model). All of them hand off to the repo's own hooks. |
 | `hooks/drift.py` | PostToolUse (Bash) | Checks results, not command text: reports code files changed since the feature started while the plan is unapproved. |
-| `hooks/gate.py` | PreToolUse | Thin early warning: patterns rather than a shell parser. Edit/Write to code before plan approval and to `state.json` are refused. In Bash a plain `git commit`, feature-branch `git push` (both also as `git -C <dir> …`), `gh pr create|new` or `gh release create|new` asks you to confirm; it refuses other forms of the push and the creations, `gh pr merge`, `gh release delete|delete-asset|edit|upload`, `gh api` writes to PRs, merges and releases, switching the hooks off (`--no-verify`, `core.hooksPath`, `CLAUDECODE`/`SDLC_*`/`GIT_CONFIG_*`), `git commit` on a stale branch or before approval, and a commit with unquoted words the shell may expand. A non-plain commit (chained or wrapped) that passes those checks is not refused: it runs without the prompt. |
-| `scripts/sdlc.py` | stdlib CLI | `new`, `track`, `status`, `approve`, `reopen`, `revert-drift`, `abandon`, `check-diagrams`, `check-branch`. |
+| `hooks/gate.py` | PreToolUse | Thin early warning: patterns rather than a shell parser. Edit/Write to code before plan approval, to `state.json` and to the vault are refused. An Agent spawn asks you once the feature's budget is spent. In Bash a plain `git commit`, feature-branch `git push` (both also as `git -C <dir> …`), `gh pr create|new` or `gh release create|new` asks you to confirm; it refuses other forms of the push and the creations, `gh pr merge`, `gh release delete|delete-asset|edit|upload`, `gh api` writes to PRs, merges and releases, switching the hooks off (`--no-verify`, `core.hooksPath`, `CLAUDECODE`/`SDLC_*`/`GIT_CONFIG_*`), `git commit` on a stale branch or before approval, and a commit with unquoted words the shell may expand. A non-plain commit (chained or wrapped) that passes those checks is not refused: it runs without the prompt. |
+| `hooks/ledger.py` | SubagentStop, Stop | Appends one metadata-only usage record per agent run, and one per coordinator turn, to the local activity ledger. Never blocks. |
+| `scripts/sdlc.py` | stdlib CLI | `new`, `track`, `status`, `approve`, `reopen`, `revert-drift`, `abandon`, `check-diagrams`, `check-branch`, `route`, `vault`. |
 | `references/diagrams.md` | — | Mermaid house style (muted, semantic palette that works in light and dark themes) and templates: user flow, change map, sequence, lanes, state, ER. |
 
 ## Cost model
@@ -146,11 +147,46 @@ docs/sdlc/2026-11-20-card-import/
   review.md    AC table, findings, Verdict
   pr.md        PR description used when the branch is published
   state.json   track, branch, base, approvals (written only by sdlc.py)
+  vault/       context.md, decisions.md, progress.md (written only by `sdlc.py vault note`)
 ```
 
 The phase is derived from the files, not stored. Approvals of
 spec, plan and review are tied to the file's sha256, so editing an approved
 file re-opens its gate and every gate after it.
+
+## Vault, ledger and routing
+
+- **Track rationale.** `sdlc.py new` needs `--why`, citing the file count and
+  risk triggers as `path:line` or a `command`. It goes into `history` and
+  `vault/progress.md`, and `status` flags a feature without one.
+- **Vault.** `vault note <context|decisions|progress> "<text>"` appends a
+  timestamped bullet, and `vault show` prints the notes. Older features get
+  the vault on their first note.
+- **Ledger.** `hooks/ledger.py` appends records to
+  `<git-dir>/sdlc-vault/<feature>/activity.jsonl`, which is never committed.
+  Each record holds only the time, phase, agent, model, duration, status, the
+  four token counts and the cost. Usage is counted once per `message.id`, and
+  usage missing from a transcript is `null`, never estimated. `vault log
+  "<event>"` adds an event, and `vault cost` prints totals overall, per phase
+  and per agent. Tokens are the sum of input, output, cache-write and
+  cache-read tokens.
+- **Routing.** `sdlc.py route <role> [--track]` prints `{agent, model, effort,
+  max_turns}` from the `ROUTES` table in `sdlc.py`. Models are aliases only.
+  Only the full-track judge runs on `opus`, at `medium` effort.
+- **Config.** `~/.claude/sdlc.json` (or the path in `SDLC_CONFIG`) is
+  optional. Without prices, cost is `null`. Without a budget, nothing asks.
+  Example, with made-up numbers:
+
+```json
+{"price_per_mtok": {"sonnet": {"input": 2, "output": 10, "cache_creation": 2.5, "cache_read": 0.2}},
+ "budget_tokens": {"lite": 2000000, "full": 8000000},
+ "budget_usd": {"lite": 5, "full": 20}}
+```
+
+  When the ledger reaches a track's budget, the gate asks before the next
+  Agent spawn, showing the spend against the budget.
+- **Privacy.** The vault and the ledger hold metadata only, never prompts,
+  outputs, balances or transactions.
 
 ## Rules the kit enforces
 

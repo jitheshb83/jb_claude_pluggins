@@ -35,8 +35,23 @@ disagrees, switch. If a lite task grows mid-flight, escalate with
 ```bash
 SDLC="python3 ${CLAUDE_PLUGIN_ROOT}/scripts/sdlc.py"
 $SDLC status                            # active feature for this branch?
-$SDLC new "<short title>" --track lite  # or --track full; branches off main for you
+$SDLC new "<short title>" --track lite --why "<evidence>"  # or --track full; branches off main for you
 ```
+
+`--why` is the track rationale: file count and risk triggers, each cited as
+`path:line` or a `command`. `new` refuses without it, and `status` flags a
+feature that has none.
+
+### Coordinator
+
+The main session coordinates. Phase work that a subagent can do goes to one.
+- Before each spawn, run `$SDLC route <scout|builder|reviewer|seat|judge|conformance>`
+  and pass its `model` and `effort` to the Agent call. Don't hard-code models.
+- Record findings and decisions with `$SDLC vault note <context|decisions|progress> "<one line>"`.
+  The gate refuses direct edits to `vault/`. `$SDLC vault show` reloads it after `/clear`.
+- A hook records each agent's tokens in a local ledger. `$SDLC vault cost` and
+  `status` show the spend. If the gate asks before a spawn, the budget in
+  `~/.claude/sdlc.json` is spent: tell the user the figure and let them decide.
 
 - **No active feature:** size the task. For quick, follow the quick row of
   the sizing table (chat plan, then yes, then do it). For lite or full, run
@@ -145,7 +160,7 @@ branch and worktree. Each task also gets its own PR.
 
 1. For each task, run
    `git worktree add ../<repo>-<slug> -b feature/<slug> <base>`. Then run
-   `sdlc.py new "<title>"` from inside that worktree; it adopts the existing
+   `sdlc.py new "<title>" --why "<evidence>"` from inside that worktree; it adopts the existing
    branch.
 2. Plan each task. Approvals still need the user, so batch them: present
    the plans together and ask in one `AskUserQuestion`, one question per

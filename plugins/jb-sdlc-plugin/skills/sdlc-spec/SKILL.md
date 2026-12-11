@@ -16,7 +16,7 @@ features skip this phase, because their acceptance criteria live in
 Planning runs read-only. Writing code before approval is what the gates
 exist to prevent, so use Claude Code's own mechanism first:
 
-1. Run `sdlc.py new` (or `status`) **before** entering plan mode. Plan
+1. Run `sdlc.py new --why "<evidence>"` (or `status`) **before** entering plan mode. Plan
    mode refuses writes.
 2. If the `EnterPlanMode` tool is available (interactive sessions), call
    it. Scouts (read-only), file reads and `AskUserQuestion` all work inside
@@ -30,8 +30,8 @@ exist to prevent, so use Claude Code's own mechanism first:
 ## Steps
 
 1. **Ground yourself cheaply.** Read the repo's CLAUDE.md and README. To
-   find the affected area, spawn `sdlc-scout`, which runs on Haiku, with the
-   feature description. Don't read the codebase broadly yourself.
+   find the affected area, spawn `sdlc-scout` with the feature description,
+   taking its model and effort from `sdlc.py route scout`. Don't read the codebase broadly yourself.
    Treat the scout's map as leads, not evidence. Before citing anything as
    fact, open the cited lines yourself.
 2. **Discuss before you write.** Give the user, briefly:

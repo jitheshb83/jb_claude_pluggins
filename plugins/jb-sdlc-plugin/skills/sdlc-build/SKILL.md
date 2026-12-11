@@ -24,9 +24,9 @@ time.
 For every builder call, pass:
 - the feature directory and track
 - the session's commit attribution lines
-- `effort: "high"` on the full track, or when the lane touches money math or concurrency
+- `model` and `effort` from `sdlc.py route builder` (high on the full track)
 
-Otherwise the builder uses its default effort, medium.
+Raise `effort` to `"high"` on the lite track when the lane touches money math or concurrency.
 
 ## 1. Single builder
 

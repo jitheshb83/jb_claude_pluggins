@@ -257,6 +257,27 @@ class BudgetTest(LedgerBase):
         self.assertIsNone(self.spawn())
 
 
+class StatusTest(LedgerBase):
+    def status_with(self, config):
+        r = subprocess.run([sys.executable, str(CLI), "status"], cwd=self.repo, capture_output=True, text=True,
+                           env={**ENV, "SDLC_CONFIG": str(config)}, check=True)
+        return json.loads(r.stdout)
+
+    def test_status_shows_spend_and_budget(self):
+        self.config.write_text(json.dumps({"budget_tokens": {"lite": 1000}, "budget_usd": {"lite": 5},
+                                           "price_per_mtok": {"haiku": {"input": 1, "output": 5}}}))
+        self.subagent([turn("m1", usage(100, 50))])
+        cli(self.repo, "vault", "note", "progress", "plan drafted")
+        st = self.status_with(self.config)
+        self.assertEqual(st["spend"], {"tokens": 150, "cost_usd": "0.000350", "budget_tokens": 1000,
+                                       "tokens_left": 850, "budget_usd": "5", "usd_left": "4.999650"})
+        self.assertEqual(len(st["progress"]), 2)
+        self.assertTrue(st["progress"][-1].endswith("plan drafted"))
+        self.assertTrue(st["rationale"])
+        st = self.status_with(self.config.with_name("missing.json"))
+        self.assertNotIn("budget_tokens", st["spend"])
+
+
 def ledger_keys():
     sys.path.insert(0, str(PLUGIN / "hooks"))
     import ledger
