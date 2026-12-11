@@ -15,6 +15,7 @@ response spans several transcript lines that repeat the same usage. Always exits
 from __future__ import annotations
 
 import datetime as dt
+import fcntl
 import json
 import os
 import sys
@@ -26,6 +27,7 @@ import sdlc  # noqa: E402
 KEYS = ("ts", "kind", "phase", "agent", "model", "duration_s", "status", *sdlc.TOKEN_KEYS, "cost_usd")
 MARKS = "marks.json"
 KEEP_IDS = 200
+KEEP_AGENTS = 50
 
 
 def _ts(value) -> dt.datetime | None:
@@ -91,6 +93,13 @@ def record(root: Path, feat: dict, kind: str, agent, status: str, s: dict) -> No
 
 def delta(d: Path, key: str, path: Path, since: dt.datetime | None = None, **kw) -> dict:
     """Usage in `path` since its mark under `key` in marks.json, advancing the mark."""
+    d.mkdir(parents=True, exist_ok=True)
+    with (d / "marks.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # parallel seats' SubagentStop hooks would drop each other's marks
+        return _delta(d, key, path, since, **kw)
+
+
+def _delta(d: Path, key: str, path: Path, since: dt.datetime | None, **kw) -> dict:
     try:
         marks = json.loads((d / MARKS).read_text())
     except (OSError, ValueError):
@@ -108,8 +117,10 @@ def delta(d: Path, key: str, path: Path, since: dt.datetime | None = None, **kw)
     seen = dict.fromkeys(mark.get("ids") or [])
     s = summarize(lines, seen, since, **kw)
     hw = max([t for e in lines if (t := _ts(e.get("timestamp")))] + ([hw] if hw else []), default=None)
+    marks.pop(key, None)  # re-insert, so key order is recency order
     marks[key] = {"offset": offset, "ids": list(seen)[-KEEP_IDS:], "hw": hw.isoformat() if hw else None}
-    d.mkdir(parents=True, exist_ok=True)
+    for k in [k for k in marks if k.startswith("agent:")][:-KEEP_AGENTS]:
+        del marks[k]
     tmp = d / f"{MARKS}.{os.getpid()}.tmp"
     tmp.write_text(json.dumps(marks))
     os.replace(tmp, d / MARKS)

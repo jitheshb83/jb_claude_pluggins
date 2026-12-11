@@ -1,16 +1,22 @@
 """Council and judge: routes, round validation, ledger proof, gates, diffs and the marks lock.
 Round files and ledger records here are synthetic fixtures."""
+import fcntl
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from test_sdlc import GOOD_PLAN_NODIAG, PLUGIN, Repo, cli, sh
+from test_sdlc import ENV, GOOD_PLAN_NODIAG, PLUGIN, Repo, cli, sh
 
 sys.path.insert(0, str(PLUGIN / "scripts"))
+sys.path.insert(0, str(PLUGIN / "hooks"))
+import ledger  # noqa: E402
 import sdlc  # noqa: E402
 
 LENSES_LITE = ["correctness", "security/privacy"]
@@ -282,6 +288,47 @@ class DiffTest(Flow):
         out = self.diff("review").stdout
         self.assertIn("-x = 2", out)
         self.assertIn("+x = 3", out)
+
+
+class MarksTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = Path(tmp.name) / "vault"
+        self.t = Path(tmp.name) / "t.jsonl"
+        self.t.write_text(json.dumps({"type": "assistant", "timestamp": "2026-01-01T00:00:00Z",
+                                      "message": {"id": "m1", "model": "m", "usage": {"input_tokens": 1}}}) + "\n")
+
+    def spawn(self, key):
+        code = (f"import sys; sys.path.insert(0, {str(PLUGIN / 'hooks')!r}); import ledger; from pathlib import Path; "
+                f"ledger.delta(Path({str(self.d)!r}), {key!r}, Path({str(self.t)!r}))")
+        return subprocess.Popen([sys.executable, "-c", code], env=ENV)
+
+    def marks(self):
+        return json.loads((self.d / "marks.json").read_text())
+
+    def test_lock_serialises_concurrent_deltas(self):
+        self.d.mkdir()
+        with (self.d / "marks.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            held = self.spawn("agent:held")
+            time.sleep(1)
+            self.assertIsNone(held.poll())
+        self.assertEqual(held.wait(10), 0)
+        procs = [self.spawn(f"agent:{i}") for i in range(8)]
+        self.assertEqual([p.wait(10) for p in procs], [0] * 8)
+        self.assertEqual(set(self.marks()), {"agent:held", *(f"agent:{i}" for i in range(8))})
+
+    def test_agent_keys_pruned_to_50(self):
+        self.d.mkdir()
+        old = {"session": {"offset": 0}, **{f"agent:{i}": {"offset": 0} for i in range(60)}}
+        (self.d / "marks.json").write_text(json.dumps(old))
+        ledger.delta(self.d, "agent:new", self.t)
+        marks = self.marks()
+        agents = [k for k in marks if k.startswith("agent:")]
+        self.assertEqual(len(agents), 50)
+        self.assertEqual((agents[0], agents[-1]), ("agent:11", "agent:new"))
+        self.assertIn("session", marks)
 
 
 if __name__ == "__main__":

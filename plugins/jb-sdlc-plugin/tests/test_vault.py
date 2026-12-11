@@ -241,7 +241,8 @@ class LedgerTest(LedgerBase):
             f.write(line[30:] + "\n")
         self.stop(main)
         self.assertEqual([r["input_tokens"] for r in self.records()], [10, 20])
-        self.assertEqual(sorted(f.name for f in self.activity.parent.iterdir()), ["activity.jsonl", "marks.json"])
+        self.assertEqual(sorted(f.name for f in self.activity.parent.iterdir()),
+                         ["activity.jsonl", "marks.json", "marks.lock"])
 
     def test_truncated_transcript_counts_only_past_high_water(self):
         ts = [f"2999-01-01T00:{i // 60:02d}:{i % 60:02d}Z" for i in range(300)]
