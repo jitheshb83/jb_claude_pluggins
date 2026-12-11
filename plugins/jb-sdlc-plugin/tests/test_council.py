@@ -122,12 +122,12 @@ class RecordTest(CouncilBase):
         r = self.record()
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("seat A finding 1", r.stderr)
-        self.write_round(seat("A", ("important", "somewhere in the loop", "x leaks")), seat("B"),
-                         judge(dropped=("- A1: no citation",)), n=2)
+        self.rewrite("## Round 1\n\n" + seat("A", ("important", "somewhere in the loop", "x leaks")) + seat("B")
+                     + judge(dropped=("- A1: no citation",)))
         r = self.record()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.write_round(seat("A", CITED, verdict="REVISE"), seat("B"),
-                         judge("REVISE", must=("- A1 the loop never resets x",)), n=3)
+                         judge("REVISE", must=("- A1 the loop never resets x",)), n=2)
         r = self.record()
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("must-fix", r.stderr)
@@ -162,10 +162,11 @@ class RecordTest(CouncilBase):
 
     def test_round3_revise_escalates(self):
         block = (seat("A", CITED, verdict="REVISE"), seat("B"), judge("REVISE", must=("- A1 app.py:1 x leaks",)))
-        self.write_round(*block, n=2)
-        self.assertEqual(self.record().returncode, 0)
-        self.assertEqual(self.state()["verdicts"]["plan"]["verdict"], "REVISE")
-        self.seed(seats=2, judges=1)
+        for n in (1, 2):
+            self.write_round(*block, n=n)
+            self.assertEqual(self.record().returncode, 0)
+            self.assertEqual(self.state()["verdicts"]["plan"]["verdict"], "REVISE")
+            self.seed(seats=2, judges=1)
         self.write_round(*block, n=3)
         self.assertEqual(self.record().returncode, 0)
         self.assertEqual(self.state()["verdicts"]["plan"]["verdict"], "ESCALATED")
@@ -175,9 +176,10 @@ class RecordTest(CouncilBase):
 
     def test_round_must_follow_stored_round(self):
         rev = (seat("A", CITED, verdict="REVISE"), seat("B"), judge("REVISE", must=("- A1 app.py:1 x",)))
-        self.write_round(*rev, n=2)
-        self.assertEqual(self.record().returncode, 0)
-        self.seed(seats=2, judges=1)
+        for n in (1, 2):
+            self.write_round(*rev, n=n)
+            self.assertEqual(self.record().returncode, 0)
+            self.seed(seats=2, judges=1)
         self.rewrite("## Round 1\n\n" + seat("A") + seat("B"))
         r = self.record()
         self.assertNotEqual(r.returncode, 0)
@@ -192,12 +194,29 @@ class RecordTest(CouncilBase):
         self.assertIn("council override", self.record().stderr)
 
     def test_approve_rerecord_of_same_round_allowed(self):
-        self.write_round(seat("A"), seat("B"), n=2)
+        self.write_round(seat("A"), seat("B"))
         self.assertEqual(self.record().returncode, 0)
         self.seed(seats=2)
-        self.rewrite("## Round 2\n\n" + seat("A") + seat("B"))
+        self.rewrite("## Round 1\n\n" + seat("A") + seat("B"))
         r = self.record()
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_first_round_must_be_1(self):
+        self.write_round(seat("A"), seat("B"), n=2)
+        r = self.record()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("the first round must be round 1", r.stderr)
+        self.assertNotIn("plan", self.state().get("verdicts", {}))
+
+    def test_after_approve_only_same_or_next_round(self):
+        self.write_round(seat("A"), seat("B"))
+        self.assertEqual(self.record().returncode, 0)
+        self.seed(seats=2)
+        self.rewrite("## Round 1\n\n" + seat("A") + seat("B"), "## Round 3\n\n" + seat("A") + seat("B"))
+        r = self.record()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("round 1 or 2", r.stderr)
+        self.assertEqual(self.state()["verdicts"]["plan"]["round"], 1)
 
     def test_must_fix_none_on_heading_line(self):
         for head in ("Must-fix: none", "Must-fix items: none"):
@@ -207,6 +226,9 @@ class RecordTest(CouncilBase):
             self.assertEqual(r.returncode, 0, f"{head}: {r.stderr}")
 
     def test_round_heading_with_trailing_text(self):
+        self.write_round(seat("A"), seat("B"))
+        self.assertEqual(self.record().returncode, 0)
+        self.seed(seats=2)
         self.rewrite("## Round 1\n\n" + seat("A") + seat("B"), "## Round 2 (delta)\n\n" + seat("A") + seat("B"))
         r = self.record()
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -363,10 +385,11 @@ class GateTest(Flow):
 
     def escalate(self, phase):
         rnd = (seat("A", CITED, verdict="REVISE"), seat("B"), judge("REVISE", must=("- A1 app.py:1 x",)))
-        self.seed(seats=2, judges=1, phase=phase)
-        self.write_round(*rnd, n=2, phase=phase)
-        self.assertEqual(self.record(phase).returncode, 0)
-        self.assertIn("REVISE", self.approve(phase, "--note", "user: yes").stderr)
+        for n in (1, 2):
+            self.seed(seats=2, judges=1, phase=phase)
+            self.write_round(*rnd, n=n, phase=phase)
+            self.assertEqual(self.record(phase).returncode, 0)
+            self.assertIn("REVISE", self.approve(phase, "--note", "user: yes").stderr)
         self.seed(seats=2, judges=1, phase=phase)
         self.write_round(*rnd, n=3, phase=phase)
         self.assertEqual(self.record(phase).returncode, 0)
@@ -406,12 +429,38 @@ class GateTest(Flow):
 
     def test_track_change_clears_verdict(self):
         self.clean_round()
+        self.clean_round(n=2)
         self.assertEqual(self.state()["verdicts"]["plan"]["track"], "lite")
         cli(self.repo, "track", "full")
         self.assertNotIn("plan", self.state().get("verdicts", {}))
         (self.d / "spec.md").write_text(GOOD_SPEC)
         self.assertEqual(self.approve("spec", "--note", "user: yes").returncode, 0)
         self.assertIn("council record plan", self.approve("plan", "--note", "user: yes").stderr)
+        self.assertFalse((self.d / "council-plan.md").exists())
+        lite1 = (self.d / "council-plan.lite.1.md").read_text()
+        self.assertIn("## Round 2", lite1)
+        full4 = [seat(k) for k in "ABCD"]
+        self.seed(seats=4)
+        self.write_round(*full4)
+        self.assertEqual(self.record().returncode, 0, self.record().stderr)
+        self.assertEqual(self.state()["verdicts"]["plan"]["round"], 1)
+        cli(self.repo, "track", "lite", "--note", "user: small after all")
+        self.assertTrue((self.d / "council-plan.full.1.md").exists())
+        self.clean_round()
+        cli(self.repo, "track", "full")
+        self.assertIn("## Round 1", (self.d / "council-plan.lite.2.md").read_text())
+        self.assertEqual((self.d / "council-plan.lite.1.md").read_text(), lite1)
+
+    def test_track_refuses_unknown_old_track(self):
+        self.clean_round()
+        state = self.state()
+        state["track"] = "huge"
+        sdlc.save({**state, "_dir": self.d})
+        r = cli(self.repo, "track", "full", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("huge", r.stderr)
+        self.assertEqual(self.state(), state)
+        self.assertTrue((self.d / "council-plan.md").exists())
 
     def test_gate_refuses_verdict_from_other_track(self):
         self.clean_round()

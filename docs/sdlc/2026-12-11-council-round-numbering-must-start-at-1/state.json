@@ -1,0 +1,51 @@
+{
+  "title": "Council round numbering must start at 1",
+  "slug": "council-round-numbering-must-start-at-1",
+  "track": "lite",
+  "branch": "feature/council-round-numbering-must-start-at-1",
+  "base": "main",
+  "created": "2026-12-11T15:35:29+01:00",
+  "approvals": {
+    "plan": {
+      "at": "2026-12-11T15:47:49+01:00",
+      "note": "user: Fold nits in, then approve (Recommended) \u2014 round-2 nits folded, plan council APPROVE at round 3",
+      "sha256": "448478495bf6099d9d1a5417382bb8d40e3f61438a0c24b6995185cc4e0ac7f9"
+    }
+  },
+  "council": true,
+  "history": [
+    {
+      "at": "2026-12-11T15:35:29+01:00",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-11T15:35:29+01:00",
+      "event": "rationale: lite: 2 files (plugins/jb-sdlc-plugin/scripts/sdlc.py:1474-1492 round check in cmd_council, plugins/jb-sdlc-plugin/tests/test_council.py), no dependency/schema/auth/money triggers"
+    },
+    {
+      "at": "2026-12-11T15:43:38+01:00",
+      "event": "council plan: REVISE (round 1)"
+    },
+    {
+      "at": "2026-12-11T15:44:44+01:00",
+      "event": "council plan: APPROVE (round 2)"
+    },
+    {
+      "at": "2026-12-11T15:47:49+01:00",
+      "event": "council plan: APPROVE (round 3)"
+    },
+    {
+      "at": "2026-12-11T15:47:49+01:00",
+      "event": "approved plan"
+    }
+  ],
+  "verdicts": {
+    "plan": {
+      "round": 3,
+      "verdict": "APPROVE",
+      "track": "lite",
+      "at": "2026-12-11T15:47:49+01:00",
+      "sha256": "448478495bf6099d9d1a5417382bb8d40e3f61438a0c24b6995185cc4e0ac7f9"
+    }
+  }
+}

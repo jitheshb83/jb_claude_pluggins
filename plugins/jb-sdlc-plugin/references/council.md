@@ -96,8 +96,12 @@ is missing, the round is above 3, or the ledger lacks the `sdlc-seat` runs
 the judge's, else `APPROVE`; a judge `REVISE` at round 3 is `ESCALATED`.
 
 It also refuses an unknown `###` heading inside the round, a round number
-used twice, a round below the recorded one, and, after a recorded `REVISE`,
-any round but the next. A heading may carry trailing text
+used twice, a first round other than round 1, a round below the recorded
+one, after a recorded `REVISE` any round but the next, and after a recorded
+`APPROVE` or `OVERRIDDEN` at round k any round but k or k+1. A refused round
+keeps its number: fix it in place, don't append it as the next round.
+Re-recording the stored round replaces its verdict, so a judge `REVISE` on a
+re-recorded round 3 escalates. A heading may carry trailing text
 (`## Round 2 (delta)`); `Must-fix: none` on the heading line means none.
 
 Proof counts only `ok` seat and judge runs whose ledger `phase` is the
@@ -111,7 +115,13 @@ code commits, therefore forces a new council round even when the content is
 the same. This is deliberate: cheap to check, and never fails open.
 
 Each verdict records the track it was run on. `approve` refuses a verdict
-from the other track, and `sdlc.py track` clears the verdicts.
+from the other track, and `sdlc.py track` clears the verdicts and renames each
+`council-<phase>.md` to `council-<phase>.<old track>.<n>.md`, with n the first
+unused number from 1, so earlier archives stay in the PR and the new track's
+council starts at round 1. That also restarts an escalated council, which is
+acceptable: `track full` re-opens every approval and `track lite` needs the
+user's `--note`. Seat runs since plan.md's last change can prove the new
+track's round 1, but it still needs the new track's seat count.
 
 ## Escalation and override
 
