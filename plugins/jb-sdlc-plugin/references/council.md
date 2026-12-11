@@ -98,9 +98,6 @@ Lens: simplicity/cost
 - the ledger lacks the `sdlc-seat` runs (and the `sdlc-judge` run) since
   plan.md or the code last changed.
 
-Verdict: the judge's, else `APPROVE`; a judge `REVISE` at round 3 is
-`ESCALATED`.
-
 It also refuses:
 
 - an unknown `###` heading inside the round;
@@ -110,6 +107,9 @@ It also refuses:
 - after a recorded `REVISE`, any round but the next;
 - after a recorded `APPROVE` or `OVERRIDDEN` at round k, any round but k or
   k+1.
+
+Verdict: the judge's, else `APPROVE`; a judge `REVISE` at round 3 is
+`ESCALATED`.
 
 Round numbering:
 

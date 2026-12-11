@@ -33,6 +33,18 @@
     {
       "at": "2026-12-11T16:30:00+01:00",
       "event": "approved plan"
+    },
+    {
+      "at": "2026-12-11T16:43:00+01:00",
+      "event": "approved build"
+    },
+    {
+      "at": "2026-12-11T16:48:02+01:00",
+      "event": "council review: REVISE (round 1)"
+    },
+    {
+      "at": "2026-12-11T18:39:16+01:00",
+      "event": "reopened build: review fixes: the 7 judge must-fix items (user approved)"
     }
   ],
   "verdicts": {
@@ -42,6 +54,13 @@
       "track": "lite",
       "at": "2026-12-11T16:29:43+01:00",
       "sha256": "918d1070d364c6a760191d5b58775a69a9c93fcca58f687ce53cf264e6dc3447"
+    },
+    "review": {
+      "round": 1,
+      "verdict": "REVISE",
+      "track": "lite",
+      "at": "2026-12-11T16:48:02+01:00",
+      "head": "76ef16a30ea640e7137709beb19cb1045189878b"
     }
   }
 }

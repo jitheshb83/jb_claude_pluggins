@@ -7,8 +7,8 @@ and, unlike the other plugins in this marketplace, doesn't depend on
 - It sizes each task, writes a plan, and waits for your approval before any
   code changes.
 - A council of read-only seats checks the plan and the code before each gate.
-- Hooks refuse unapproved code, commits on stale branches and unconfirmed
-  pushes.
+- On lite and full, hooks refuse unapproved code, commits on stale
+  branches and unconfirmed pushes.
 - A ledger records the tokens and cost of every agent run, checked against
   an optional budget.
 
@@ -39,7 +39,7 @@ task and walks it through the phases.
 | Review | Reviews the code with the council | Approve any fix list |
 | Ship | Bumps the version, writes `pr.md`, commits locally | Confirm each push and PR prompt |
 
-Nothing is pushed, merged or published without you.
+Pushes and PRs wait for your confirmation and the kit never merges; see the [limits](#details).
 
 ## How a task flows
 
@@ -72,7 +72,7 @@ flowchart TD
 |---|---|---|
 | quick | One file, an obvious change, no behaviour ambiguity | A 2–4 line plan in chat |
 | lite (default) | About 5 files or fewer; no new dependency, migration, auth, token or money-math change | `plan.md` with acceptance criteria, after a 2-seat plan council |
-| full | Any of: ambiguous requirements, a new module, a migration, auth or tokens, money or loan math, packaging, cross-repo work, more than about 5 files | `spec.md`, then `plan.md`, after a 4-seat plan council |
+| full | Any of: ambiguous requirements, a new module, a migration, auth, tokens or MCP tool exposure, money or loan math, packaging or codesigning, cross-repo work, more than about 5 files | `spec.md`, then `plan.md`, after a 4-seat plan council |
 
 ## What's protected
 
@@ -117,11 +117,11 @@ subcommands you're most likely to see or run yourself.
 
 | Command | Does |
 |---|---|
-| `new --why "<evidence>"` | Starts a feature: branch plus `docs/sdlc/` dir. `--why` is required. |
+| `new "<title>" --why "<evidence>"` | Starts a feature: branch plus `docs/sdlc/` dir. `--why` is required. |
 | `track <lite\|full>` | Switches the active feature's track; dropping to lite needs `--note`. |
 | `status` | Shows the active feature for this branch, its phase and spend. |
 | `approve <gate> --note "<your words>"` | Records a gate approval. |
-| `reopen` | Clears a gate and every later one. |
+| `reopen <gate>` | Clears a gate and every later one. |
 | `revert-drift <paths>` | Restores files reported as unapproved changes. |
 | `abandon --note` | Drops this branch's feature; needs your words. |
 | `check-diagrams`, `check-branch` | Lint Mermaid diagrams; exit non-zero if this branch is stale or the base. |
@@ -362,7 +362,7 @@ The git hooks:
 | `pre-push` | Any push from a Claude session unless the gate just asked you and you confirmed (a one-shot, 60-second token bound to the branch and commit). |
 | `pre-commit` | Runs the fresh-branch check, and refuses code commits before plan approval. |
 | `pre-merge-commit` | Merges into the base. |
-| `reference-transaction` | Moving `main`/`master` anywhere except to `origin/<base>`, so `git pull` still works. Clones in uv's git cache are exempt; see the threat model. |
+| `reference-transaction` | Moving `main`/`master` anywhere except to `origin/<base>`, so `git pull` still works. Clones in uv's git cache are exempt; see the [threat model](#details). |
 
 What `hooks/gate.py` does:
 
