@@ -2365,5 +2365,16 @@ class TestPlanGate(Repo):
         self.assertEqual(r.returncode, 0)
 
 
+class EvidenceRefTest(unittest.TestCase):
+    def test_evidence_ref_accepts(self):
+        for ln in ("app.py:1", "a/b.py", "a/b.jsonl", "a/review-input.diff", "x/y.csv", "dir/name:3",
+                   "and/or:3", "`cmd`", "nothing existing", "yes/no, see app.py"):
+            self.assertTrue(sdlc.EVIDENCE_REF.search(ln), ln)
+
+    def test_evidence_ref_rejects(self):
+        for ln in ("and/or", "yes/no", "scripts/", "a/b/Dockerfile", "plain words here"):
+            self.assertFalse(sdlc.EVIDENCE_REF.search(ln), ln)
+
+
 if __name__ == "__main__":
     unittest.main()

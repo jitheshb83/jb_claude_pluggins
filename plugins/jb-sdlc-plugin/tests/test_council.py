@@ -132,6 +132,12 @@ class RecordTest(CouncilBase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("must-fix", r.stderr)
 
+    def test_evidence_ref_loose_citation_refused(self):
+        self.write_round(seat("A", ("important", "and/or", "x leaks")), seat("B"), judge())
+        r = self.record()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("seat A finding 1", r.stderr)
+
     def test_too_few_seats_refused(self):
         self.write_round(seat("A"))
         r = self.record()

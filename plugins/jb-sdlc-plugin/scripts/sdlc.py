@@ -441,8 +441,9 @@ def _section(secs: dict, name: str) -> list[str] | None:
 CODE_EXT = ("py|pyi|kt|kts|java|ts|tsx|js|jsx|mjs|go|rs|swift|m|c|h|cc|cpp|hpp|cs|rb|php|sh|zsh|"
             "md|json|yaml|yml|toml|ini|cfg|xml|plist|html|css|sql|gradle|txt|lock|spec|ui|qml")
 EVIDENCE_REF = re.compile(
-    r"(?:[\w.-]+/)+[\w.-]+(?::\d+)?"               # a path with a directory
-    r"|\b[\w-]+\.(?:" + CODE_EXT + r")\b(?::\d+)?"  # file.ext[:line]
+    r"(?:[\w.-]+/)+[\w.-]*\w\.[A-Za-z]\w*(?::\d+)?"  # dir/file.ext[:line], any extension
+    r"|(?:[\w.-]+/)+[\w.-]+:\d+"                      # dir/name:line, no extension
+    r"|\b[\w-]+\.(?:" + CODE_EXT + r")\b(?::\d+)?"    # file.ext[:line], known extension
     r"|`[^`]+`|nothing existing", re.I)
 NONE_LINE = re.compile(r"^(?:[-*]\s*)?(?:none|n/a)\.?$", re.I)
 
