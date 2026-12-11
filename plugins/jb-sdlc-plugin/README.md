@@ -4,6 +4,15 @@ A lean, gated, cost-aware AI SDLC for Claude Code that works in any git repo.
 Unlike the other plugins in this marketplace, it doesn't depend on
 `jb_gateway_mcp`.
 
+The main session coordinates and delegates each phase to subagents. Every
+feature has a context vault that all agents share, and a metadata-only
+ledger that records the tokens and cost of each agent run, checked against
+an optional budget. One routing table picks each role's model and effort,
+so the choice is evidence-based rather than copied into prose. The design
+follows AWS's AI-Driven Development Lifecycle (AI-DLC): humans approve
+before any execution, and every step leaves an audit trail. See
+[Roadmap](#roadmap) for the council and conformance parts still to come.
+
 ## How it works
 
 ```mermaid
@@ -20,7 +29,11 @@ flowchart TD
     RV -- "FAIL: you approve fixes" --> B
     RV -- "Verdict: PASS" --> SH["ship: version, pr.md,<br/>local commit"]:::local
     SH -- "you confirm each prompt" --> PUB(["push + PR"]):::actor
+    B -. "usage" .-> V[("vault + ledger")]:::store
+    RV -. "usage" .-> V
+    V -. "budget spent: ask" .-> B
 
+    classDef store fill:#F3F4F6,stroke:#6B7280,color:#111827,stroke-dasharray:4 3
     classDef actor fill:#FFE4E6,stroke:#E11D48,color:#881337,stroke-width:2px
     classDef core fill:#DBEAFE,stroke:#2563EB,color:#1E3A8A
     classDef gate fill:#FEF3C7,stroke:#D97706,color:#78350F,stroke-width:2px
@@ -51,6 +64,11 @@ flowchart TD
 ```
 
 ## Components
+
+The model and effort shown for each agent are its defaults.
+`sdlc.py route <role>` is the source of truth, and the skills spawn each
+agent with whatever it returns. A test fails if an agent's frontmatter
+drifts from the lite-track route.
 
 | Component | Model / effort | Role |
 |---|---|---|
@@ -109,6 +127,12 @@ contexts.
 7. **Don't generate what nobody reads.** Output tokens cost 5× input. Code comments carry only the non-obvious why, with no narration, banners or commented-out code. Edits are minimal diffs, not file rewrites. Chat replies don't echo code or tool output. Agents return fixed blocks. `lean.py` and the reviewer both check for this.
 8. **Cap runaway work.** `maxTurns` limits every agent, and review fixes
    re-run only the reviewer, not the whole review stack.
+9. **Measure it.** The ledger records real usage from transcripts: the
+   coordinator and every subagent, deduplicated by `message.id`.
+   `vault cost` and `status` show spend by phase and by agent. With a
+   budget in `~/.claude/sdlc.json`, the next Agent spawn asks before it
+   overspends. Opus is kept to a minimum: only the full-track judge routes
+   to it, at `medium` effort, and a test enforces that.
 
 ## Parallelism
 
@@ -326,3 +350,14 @@ UVSMOKE=1 python3 -m unittest discover -s plugins/jb-sdlc-plugin/tests -k test_r
 
 The second line runs a real `uv tool install` against temporary cache, tool and
 bin directories.
+
+## Roadmap
+
+Part A (0.4.0) shipped the vault, the ledger, routing and budgets. The rest of
+the AI-DLC work comes in two more features, each with its own spec, plan,
+review and PR:
+
+| Part | Adds |
+|---|---|
+| **B: council and judge** | Before each human gate, a council reviews the spec, the plan and then the code. Lite gets 2 read-only seats (correctness, security and privacy); full gets 4 (adding tests and QA, and simplicity and cost). Seats run in parallel and are anonymised for the judge, who runs only when the seats disagree or raise important findings. Every finding must cite `path:line` or a command, and uncited ones are dropped. Re-review rounds send only what changed, with a cap of 3 rounds before you decide. It also adds a lock and pruning for the ledger's `marks.json`. |
+| **C: conformance and ship** | `conformance.md` maps each plan step and acceptance criterion to changed files and tests, and is required before the review gate. The coordinator runs the push and `gh pr create` itself, still behind your permission prompt, and the PR body carries the council verdicts and the cost summary. `status` shows a feature as `done` once its branch is merged. |
