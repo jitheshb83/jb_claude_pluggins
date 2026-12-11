@@ -1,0 +1,61 @@
+{
+  "title": "AI-DLC part C2: hardening",
+  "slug": "ai-dlc-part-c2-hardening",
+  "track": "full",
+  "branch": "feature/ai-dlc-part-c2-hardening",
+  "base": "main",
+  "created": "2026-12-11T23:52:45+01:00",
+  "approvals": {
+    "spec": {
+      "at": "2026-12-11T23:56:00+01:00",
+      "note": "approve it",
+      "sha256": "35a6fbaedb63f4ee784cd07784fb69f4949cf5e07acd090bcc93aabe9b68cc56"
+    },
+    "plan": {
+      "at": "2026-12-12T00:17:29+01:00",
+      "note": "Approve the plan (as written, incl. AC3 review-only --write deviation and README bullet-list trim)",
+      "sha256": "a2fdcd9c2cabfceb2f365ff7e82e639abab4389ceb4e5f3c87b1eadcc3d09f52"
+    }
+  },
+  "council": true,
+  "conformance": true,
+  "history": [
+    {
+      "at": "2026-12-11T23:52:45+01:00",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-11T23:52:45+01:00",
+      "event": "rationale: more than 5 files (scripts/sdlc.py, agents/sdlc-seat.md, tests/test_council.py, README.md, skills/*/SKILL.md, references/council.md); changes council evidence rule at scripts/sdlc.py:441 and seat tool contract at agents/sdlc-seat.md:7"
+    },
+    {
+      "at": "2026-12-11T23:56:00+01:00",
+      "event": "approved spec"
+    },
+    {
+      "at": "2026-12-12T00:10:38+01:00",
+      "event": "council plan: REVISE (round 1)"
+    },
+    {
+      "at": "2026-12-12T00:14:18+01:00",
+      "event": "council plan: REVISE (round 2)"
+    },
+    {
+      "at": "2026-12-12T00:16:05+01:00",
+      "event": "council plan: APPROVE (round 3)"
+    },
+    {
+      "at": "2026-12-12T00:17:29+01:00",
+      "event": "approved plan"
+    }
+  ],
+  "verdicts": {
+    "plan": {
+      "round": 3,
+      "verdict": "APPROVE",
+      "track": "full",
+      "at": "2026-12-12T00:16:05+01:00",
+      "sha256": "a2fdcd9c2cabfceb2f365ff7e82e639abab4389ceb4e5f3c87b1eadcc3d09f52"
+    }
+  }
+}
