@@ -8,7 +8,7 @@ state-integrity checks. This gate only adds what those can't see before a tool r
 Edit/Write/MultiEdit/NotebookEdit
   docs/sdlc/*/state.json        -> always refused; only sdlc.py writes approvals
   code outside docs/sdlc        -> refused until the branch's spec+plan are approved
-Bash (pattern checks, not a shell parser)
+Bash (pattern checks, not a shell parser; a plain `git -C <dir> push|commit` is judged on <dir>)
   git push (plain, not forced, not to main/master), gh pr create|new, gh release create|new
                                 -> "ask": the user confirms in the permission prompt; a push
                                    also writes a 60s one-shot token the pre-push hook checks
@@ -17,10 +17,9 @@ Bash (pattern checks, not a shell parser)
   forced/base-branch/delete pushes, anything compound or not confidently classified
                                 -> refused (SDLC_ALLOW_PUSH=1, set by the user, lifts)
   switching the git hooks off   -> refused: --no-verify, core.hooksPath, GIT_CONFIG_*,
-                                   CLAUDECODE/SDLC_* assignments, env -i/-u
-  git commit                    -> refused on main/master or a merged branch, and when it
-                                   would commit code before plan approval; otherwise a plain
-                                   commit is an "ask" (SDLC_ALLOW_PUSH=1 skips the prompt)
+                                   CLAUDECODE/SDLC_* assignments, env -i/-u, HOME or uv cache vars for git
+  git commit                    -> refused with unquoted words the shell may expand, on main/master or a merged
+                                   branch, or for code before plan approval; else a plain one asks (not if SDLC_ALLOW_PUSH=1)
 
 Exit 0 allows, exit 2 refuses (stderr goes to Claude). SDLC_GATES=off disables.
 On an internal error it refuses git/gh commands and allows everything else.
@@ -36,7 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import sdlc  # noqa: E402
-from publish import ask_commit, ask_publish  # noqa: E402
+from publish import EXPANDS_MSG, ask_commit, ask_publish, commit_expands, commit_target, in_target  # noqa: E402
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 _RAW = ""
@@ -69,7 +68,8 @@ HOOK_FLAGS = re.compile(  # flag forms: matched on the raw text, since their val
 HOOK_OFF = re.compile(
     r"(?<![\w.-])(?:CLAUDECODE|SDLC_[A-Z_]+|GIT_CONFIG_\w+)="
     r"|\b(?:unset|export)\b[^;&|\n]*\b(?:CLAUDECODE|SDLC_[A-Z_]+|GIT_CONFIG_\w+)\b"
-    r"|(?<![\w.-])env\s+(?:\S+\s+)*?(?:-i\b|--ignore-environment|-u\s*(?:CLAUDECODE|SDLC_)|--unset)",
+    r"|(?<![\w.-])env\s+(?:\S+\s+)*?(?:-i\b|--ignore-environment|-u\s*(?:CLAUDECODE|SDLC_)|--unset)"
+    r"|(?:^|[;&|(\n]|\benv\b)\s*(?:\S+=\S*\s+)*(?-i:HOME|XDG_CACHE_HOME|UV_CACHE_DIR)=\S*\s+(?:\S+=\S*\s+)*(?:\S*/)?git\b",
     re.I)
 CLEANS_UNTRACKED = re.compile(GIT + GIT_OPTS + r"\s+(?:clean\b|stash\b[^;&|\n]*\s(?:-u|--include-untracked|-a|--all)\b)")
 COMMIT_ALL = re.compile(r"\bcommit\b[^;&|\n]*\s(?:-[A-Za-z]*a[A-Za-z]*|--all)(?:\s|$)")
@@ -174,16 +174,17 @@ def gate_bash(command: str, cwd: Path) -> None:
             words += part.split()
     no_verify = any(w.startswith("--no-v") and "--no-verify".startswith(w.split("=")[0]) for w in words)
     if HOOK_OFF.search(scan) or HOOK_FLAGS.search(text) or no_verify:
-        block("refused: this would switch the SDLC git hooks or gates off (--no-verify, "
-              "core.hooksPath, GIT_CONFIG_*, CLAUDECODE / SDLC_* changes, env -i). Only the user "
+        block("refused: this would switch the SDLC git hooks or gates off (--no-verify, core.hooksPath, "
+              "GIT_CONFIG_*, CLAUDECODE / SDLC_* changes, env -i, HOME or uv cache variables for git). Only the user "
               "changes those, before the session starts.")
+    if any(commit_expands(scan[m.start():]) for m in GIT_SUB.finditer(scan) if m[1] == "commit"):
+        block(EXPANDS_MSG)
     if not allow_push:
         ask_publish(command, cwd)
         if "push" in found:
-            block("`git push` refused — the SDLC never pushes except a plain feature-branch push "
-                  "the user confirms in the permission prompt (no force, no `;`/`&&`/`$(...)`). Run the plain `git push -u origin "
-                  "HEAD` so the user can confirm it, or hand them the command "
-                  "(`! SDLC_ALLOW_PUSH=1 git push ...` in Claude Code, or their own terminal).")
+            block("`git push` refused — the SDLC never pushes except a plain feature-branch push the user confirms "
+                  "in the permission prompt (no force, no `;`/`&&`/`$(...)`). Run the plain `git push -u origin HEAD` so "
+                  "the user can confirm it, or hand them the command (`! SDLC_ALLOW_PUSH=1 git push ...` in Claude Code, or their own terminal).")
         found_gh = GH_PR.search(scan) or GH_RELEASE.search(scan)
         api_parts = [API_METHOD.sub(r"\1\3", p) for p in parts]
         if not runs:
@@ -200,23 +201,22 @@ def gate_bash(command: str, cwd: Path) -> None:
         if untracked:
             block(f"refused: this would delete uncommitted SDLC docs ({untracked.splitlines()[0]}). "
                   f"Commit docs/sdlc first.")
-    if re.search(GIT + r"\s+-C\b", scan.split("\n;\n")[0]):  # unjoined only: this one loosens
-        root = None  # another repo: its own git hooks check the commit
-    if root and "commit" in found:
+    target = commit_target(command, cwd)
+    if target or re.search(GIT + r"\s+-C\b", scan.split("\n;\n")[0]):  # unjoined only: this one loosens
+        root = target  # another repo: unless the commit is plain, only its own git hooks check it
+    if root and (target or "commit" in found):
         feat = sdlc.active_feature(root)
         reason = sdlc.check_branch(root, (feat or {}).get("base"))
-        if reason:
-            block(f"`git commit` refused — {reason}")
-        if feat:
+        if feat and not reason:
             changed = (sdlc.git(root, "diff", "--cached", "--name-only") or "").splitlines()
-            if COMMIT_ALL.search(scan):
+            if COMMIT_ALL.search(scan) and not target:  # a worktree diff runs the target's clean filters
                 changed += (sdlc.git(root, "diff", "--name-only") or "").splitlines()
             code = [p for p in changed if Path(p).parts[:2] != sdlc.SDLC_DIR.parts]
             reason = approval_block(root, feat, f"code commits ({', '.join(code[:3])})") if code else None
-            if reason:
-                block(f"`git commit` refused — {reason}")
+        if reason:
+            block(f"`git commit` refused — {reason}{in_target(target)}")
         if not allow_push:
-            ask_commit(command)
+            ask_commit(command, target)
 
 
 def main() -> None:

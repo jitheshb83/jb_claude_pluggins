@@ -43,6 +43,21 @@ def approved_push(root: Path, data: bytes) -> bool:
     return True
 
 
+def in_uv_checkouts(root: Path) -> bool:
+    """True for a throwaway clone in uv's git cache: uv resets its main, and it has no remote-tracking ref."""
+    cache = Path(os.environ.get("UV_CACHE_DIR", ""))
+    if not cache.is_absolute():
+        xdg = Path(os.environ.get("XDG_CACHE_HOME", ""))
+        cache = (xdg if xdg.is_absolute() else Path.home() / ".cache") / "uv"
+    checkouts = (cache / "git-v0" / "checkouts").resolve()
+    if cache.resolve() not in checkouts.parents:  # a symlinked git-v0 or checkouts leads out of the cache
+        return False
+    # Refs live in the common dir, which a linked worktree or `commondir` file can place elsewhere.
+    places = (str(root), sdlc.git(root, "rev-parse", "--absolute-git-dir"),
+              sdlc.git(root, "rev-parse", "--git-common-dir"))
+    return all(p and checkouts in (root / p).resolve().parents for p in places)
+
+
 def enforce(name: str, root: Path, data: bytes = b"") -> None:
     if os.environ.get("CLAUDECODE") != "1" or os.environ.get("SDLC_GATES", "").lower() in ("off", "0", "false"):
         return
@@ -70,7 +85,7 @@ def enforce(name: str, root: Path, data: bytes = b"") -> None:
             b = parts[2].removeprefix("refs/heads/")
             remotes = set((sdlc.git(root, "for-each-ref", "--format=%(objectname)",
                                     f"refs/remotes/*/{b}") or "").split())
-            if b in bases and parts[1] not in remotes:
+            if b in bases and parts[1] not in remotes and not in_uv_checkouts(root):
                 refuse(f"refusing to move '{b}' to a commit no remote has: the SDLC never changes "
                        f"the base branch, it only fast-forwards it to a remote's {b}.")
             owner = next((f for f in sdlc.all_features(root) if f.get("branch") == b

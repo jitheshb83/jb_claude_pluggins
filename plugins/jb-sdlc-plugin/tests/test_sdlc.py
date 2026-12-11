@@ -2,11 +2,13 @@
 import datetime as dt
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 PLUGIN = Path(__file__).resolve().parent.parent
 CLI = PLUGIN / "scripts" / "sdlc.py"
@@ -409,7 +411,7 @@ class TestReviewFindings(Repo):
 class TestNoPublishAndEvidence(Repo):
     def test_never_pushes_opens_or_merges_prs(self):
         sh(self.repo, "git", "checkout", "-qb", "feature/x")
-        for cmd in ("git push -u origin HEAD", "gh pr create --fill"):
+        for cmd in ("git push -u origin HEAD", "git -C . push", "gh pr create --fill"):
             r = gate(self.repo, "Bash", {"command": cmd})
             self.assertEqual(r.returncode, 0, cmd)
             out = json.loads(r.stdout)["hookSpecificOutput"]
@@ -462,7 +464,7 @@ class TestSecondReview(Repo):
         sh(self.repo, "git", "checkout", "-qb", "feature/x")
         for cmd in ("timeout 30 git push", "nice -n 5 git push", "sudo -u me git push",
                     "sleep 0 & git push", 'echo "$(git push)"', "bash -c 'git push origin HEAD'",
-                    "git -C . push", "gh  pr  merge 2", 'sh -c "gh pr merge 1"'):
+                    "gh  pr  merge 2", 'sh -c "gh pr merge 1"'):
             self.assertEqual(gate(self.repo, "Bash", {"command": cmd}).returncode, 2, cmd)
         for cmd in ("git stash push -m wip", "git log --oneline", "echo pushing"):
             self.assertEqual(gate(self.repo, "Bash", {"command": cmd}).returncode, 0, cmd)
@@ -1314,10 +1316,697 @@ class TestAskBeforePublish(Repo):
         r = gate(self.repo, "Bash", {"command": "git commit -m x"})
         self.assertEqual((r.returncode, r.stdout), (2, ""))
 
+    def test_expanding_or_dash_push_words_are_refused(self):
+        self.assert_all(("git push {origin,--force} HEAD", "git push {origin,--no-verify,main}",
+                         "git push origin {HEAD,main}", "git push - feature/x", "git push -u - HEAD",
+                         "git push origin HEAD~0:feature/x", "git push origin HEAD^0:feature/x",
+                         "git push orig* HEAD", "git push origin HEAD #x"), "refuse")
+        self.assertFalse(self.token.exists())
+        self.assert_all(("git push origin 'HEAD~0:feature/x'", 'git push -qu origin "HEAD^0:feature/x"'), "ask")
+
+    def test_commit_words_that_could_expand_are_blocked(self):
+        self.approve_plan()
+        hidden = ("git commit {--no-verify,-m,x}", "git commit -m x {--no-verify,}", "git commit -m x -- *.py",
+                  "git commit -m x app.p?", "git commit -m x [a]pp.py", "git commit ~/f -m x", "git commit -m x #c",
+                  "git commit =git -m x", "git commit ^x -m x", "git commit $'--no-verify' -m x",
+                  "git commit - -m x", "cd . && git commit {--no-verify,-m,x}", "git commit -m x \\\n {--no-verify,}")
+        self.assert_all(hidden, "refuse")
+        self.assert_all(hidden, "refuse", env={**ENV, "SDLC_ALLOW_PUSH": "1"})
+        self.assert_all(('git commit -m "fix {a,b} ~ * ? [c] #3 ^d =e -"', "git commit -m 'x {y} ~/z'",
+                         "git commit --fixup HEAD~1", "git commit --fixup HEAD^", "git commit --fixup=HEAD^",
+                         "git commit -C HEAD~1", "git commit -am 'a ~ b'", "git commit -m ''"), "ask")
+        self.assert_all(("git commit -q -F - <<'EOF'\nfix {a} ~ * #1\nEOF", "git commit -qF - <<'EOF'\nx\nEOF",
+                         "git commit --file - <<'EOF'\nx\nEOF"), "allow")
+
     def test_allow_push_env_adds_no_commit_prompt(self):
         self.approve_plan()
         r = gate(self.repo, "Bash", {"command": 'git commit -m "feat(x): y"'}, env={**ENV, "SDLC_ALLOW_PUSH": "1"})
         self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+
+class OtherRepo(Repo):
+    """A session in self.repo (on main) acting on a feature branch of another repo."""
+
+    def setUp(self):
+        super().setUp()
+        base = self.repo.parent
+        self.other = base / "other"
+        sh(base, "git", "clone", "-q", str(self.remote), str(self.other))
+        sh(self.other, "git", "checkout", "-qb", "feature/y")
+        self.token = self.other / ".git" / "sdlc-push-ok"
+
+    def run_gate(self, cmd, cwd=None, env=None):
+        return gate(cwd or self.repo, "Bash", {"command": cmd}, env=env)
+
+    def reason(self, cmd, cwd=None):
+        r = self.run_gate(cmd, cwd)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(r.stdout, f"no prompt for: {cmd}")
+        out = json.loads(r.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "ask")
+        return out["permissionDecisionReason"]
+
+    def head(self, repo):
+        return sh(repo, "git", "rev-parse", "HEAD").stdout.strip()
+
+
+class TestPushOtherRepo(OtherRepo):
+    def push(self):
+        return run(self.repo, "git", "-C", str(self.other), "push", "-q", "-u", "origin", "feature/y",
+                   env=claude_env())
+
+    def test_asks_with_repo_and_branch(self):
+        reason = self.reason(f"git -C {self.other} push -u origin feature/y")
+        self.assertIn(str(self.other), reason)
+        self.assertIn("branch 'feature/y'", reason)
+        tok = json.loads(self.token.read_text())
+        self.assertEqual(tok["pushes"], [{"ref": "refs/heads/feature/y", "sha": self.head(self.other)}])
+        self.assertFalse((self.repo / ".git" / "sdlc-push-ok").exists())
+
+    def test_relative_subdir_and_quoted_dirs_resolve_to_the_target_root(self):
+        (self.other / "sub dir").mkdir()
+        for cmd in ("git -C ../other push -u origin HEAD", f'git -C "{self.other}/sub dir" push',
+                    f"git -C '{self.other}' push -qu origin HEAD"):
+            with self.subTest(cmd=cmd):
+                self.assertIn(f"in {self.other} (", self.reason(cmd))
+                self.assertTrue(self.token.exists())
+                self.token.unlink()
+
+    def test_linked_worktree_of_the_session_repo(self):
+        wt = self.repo.parent / "wt"
+        sh(self.repo, "git", "worktree", "add", "-q", "-b", "feature/wt", str(wt))
+        self.assertIn(str(wt), self.reason(f"git -C {wt} push -u origin HEAD"))
+        token = self.repo / ".git" / "worktrees" / "wt" / "sdlc-push-ok"
+        self.assertTrue(token.exists())
+        self.drift(self.repo)
+        self.assertFalse(token.exists())
+
+    def test_dash_c_on_the_session_repo_asks(self):
+        self.reason("git -C . push -u origin HEAD", cwd=self.other)
+        self.assertTrue(self.token.exists())
+        self.assertFalse((self.other / ".git" / "sdlc-push-elsewhere").exists())
+
+    def drift(self, cwd):
+        return subprocess.run([sys.executable, str(DRIFT)], env=ENV, capture_output=True, text=True,
+                       input=json.dumps({"tool_name": "Bash", "cwd": str(cwd)})).stdout
+
+    def test_denied_token_cleared_by_next_command(self):
+        second = self.repo.parent / "second"
+        sh(self.repo.parent, "git", "clone", "-q", str(self.remote), str(second))
+        sh(second, "git", "checkout", "-qb", "feature/y")
+        self.reason(f"git -C {self.other} push -u origin feature/y")
+        self.reason(f"git -C {second} push -u origin feature/y")
+        note = self.repo / ".git" / "sdlc-push-elsewhere"
+        self.assertTrue(note.exists())
+        self.drift(self.repo)
+        self.assertFalse(self.token.exists())
+        self.assertFalse((second / ".git" / "sdlc-push-ok").exists())
+        self.assertFalse(note.exists())
+        self.assertNotEqual(self.push().returncode, 0)
+
+    def test_cleanup_only_deletes_token_files(self):
+        victim = self.repo.parent / "victim"
+        victim.write_text("keep\n")
+        (self.repo.parent / "sdlc-push-ok").mkdir()  # can't be unlinked; the rest still must be
+        self.token.write_text("{}")
+        note = self.repo / ".git" / "sdlc-push-elsewhere"
+        note.write_text(f"{victim}\n\nsdlc-push-ok\n{self.repo.parent}/sdlc-push-ok\n{self.token}\n")
+        self.drift(self.repo)
+        self.assertEqual(victim.read_text(), "keep\n")
+        self.assertFalse(self.token.exists())
+        self.assertFalse(note.exists())
+
+    def test_drift_still_reported_when_tokens_cannot_be_deleted(self):
+        cli(self.repo, "new", "Stuck")
+        (self.repo / "app.py").write_text("x = 9\n")
+        for name in ("sdlc-push-ok", "sdlc-push-elsewhere"):
+            with self.subTest(name):
+                stuck = self.repo / ".git" / name
+                stuck.mkdir()
+                (stuck / "f").write_text("x")
+                self.assertIn("app.py", self.drift(self.repo))
+                shutil.rmtree(stuck, ignore_errors=True)
+
+    def test_note_lines_added_while_clearing_survive(self):
+        sdlc = load_module(CLI, "sdlc_clear_race")
+        note, late = self.repo / ".git" / "sdlc-push-elsewhere", self.repo.parent / "late" / "sdlc-push-ok"
+        note.write_text(f"{self.token}\n")
+        real = Path.read_text
+
+        def read_then_append(path, *a, **k):
+            text = real(path, *a, **k)
+            with note.open("a") as f:
+                f.write(f"{late}\n")
+            return text
+        with mock.patch.object(Path, "read_text", read_then_append):
+            sdlc.clear_push_token(self.repo)
+        self.assertTrue(note.exists())
+        self.assertEqual(note.read_text(), f"{late}\n")
+
+    def test_a_note_claimed_while_writing_is_written_again(self):
+        sdlc = load_module(CLI, "sdlc_note_race")
+        note, real, claimed = self.repo / ".git" / "sdlc-push-elsewhere", Path.open, []
+
+        def open_then_claim(path, *a, **k):
+            f = real(path, *a, **k)
+            if path == note and not claimed:
+                claimed.append(note.rename(note.with_name("claimed")))
+            return f
+        with mock.patch.object(Path, "open", open_then_claim):
+            sdlc.note_push_token(self.repo / ".git" / "sdlc-push-ok", self.token)
+        self.assertEqual(note.read_text() if note.exists() else "", f"{self.token}\n")
+
+    def test_note_is_gate_state(self):
+        r = gate(self.repo, "Write", {"file_path": str(self.repo / ".git" / "sdlc-push-elsewhere")})
+        self.assertEqual(r.returncode, 2)
+
+    def test_session_outside_a_repo_is_refused(self):
+        r = self.run_gate(f"git -C {self.other} push", cwd=self.repo.parent)
+        self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+        self.assertFalse(self.token.exists())
+
+    def test_prepush_accepts_once(self):
+        self.reason(f"git -C {self.other} push -u origin feature/y")
+        r = self.push()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(self.token.exists())
+        sh(self.other, "git", "commit", "-qm", "more", "--allow-empty")
+        r = self.push()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("push not confirmed", r.stderr)
+
+    def test_unsafe_forms_refused(self):
+        o = self.other
+        plain = self.repo.parent / "plain"
+        plain.mkdir()
+        (plain / "file").write_text("x\n")
+        sh(o, "git", "branch", "-q", "feature/z")
+        forms = [f"git -C {o} {tail}" for tail in (
+            "push --force", "push -f origin HEAD", "push -uf origin HEAD", "push --force-with-lease",
+            "push origin +HEAD", "push --delete origin feature/y", "push origin :feature/y", "push --mirror",
+            "push --all", "push origin main", "push origin HEAD:main", "push origin HEAD:refs/heads/main",
+            f"push -C {o} origin HEAD", "push origin HEAD && id", "push; id", "push | cat", "push > f",
+            'push origin "$(id)"', "push origin HEAD\nid", "push origin HEAD # x",
+            "push {origin,--force} HEAD", "push origin feature/{y,z}", "push orig* HEAD", "push ~ HEAD",
+            "push =id HEAD", "push origin HEAD^")]
+        forms += [f"git -C {o} -C . push", f"git -C {o} -c user.name=x push", f"git -c user.name=x -C {o} push",
+                  f"git --no-pager -C {o} push", f"git -C {o} --no-pager push", f"git --git-dir={o}/.git push",
+                  f"git -C {o} --work-tree={o} push", f"cd . && git -C {o} push", f"timeout 30 git -C {o} push",
+                  f"/usr/bin/git -C {o} push", f"bash -c 'git -C {o} push'",
+                  "git -C ../oth* push", "git -C ../othe? push", "git -C ../[o]ther push",
+                  "git -C ../{other,repo} push", "git -C ~ push", 'git -C "~/x" push', "git -C '../oth*' push",
+                  "git -C =other push", 'git -C "" push', f"git -C {plain} push", f"git -C {plain}/file push",
+                  f"git -C {plain}/missing push", f"git -C {o}/.git push", f"git -C {self.remote} push"]
+        for cmd in forms:
+            with self.subTest(cmd=cmd):
+                r = self.run_gate(cmd)
+                self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+                self.assertFalse(self.token.exists())
+
+    def test_directories_that_look_like_expansions_are_refused(self):
+        for name in ("o*", "o?", "o[1]", "o{1}", "o~", "=o"):
+            sh(self.repo, "git", "clone", "-q", str(self.remote), str(self.repo / name))
+            sh(self.repo / name, "git", "checkout", "-qb", "feature/y")
+            with self.subTest(name=name):
+                r = self.run_gate(f"git -C '{name}' push")
+                self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+                r = self.run_gate(f"git -C '{name}' commit -m x")  # not recognised: no checks, no prompt
+                self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+
+    def test_inherited_git_dir_or_redirected_work_tree_is_refused(self):
+        cmd = f"git -C {self.other} push"
+        for var in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"):
+            with self.subTest(var=var):
+                r = self.run_gate(cmd, env={**ENV, var: str(self.repo / ".git")})
+                self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+        trick = self.repo.parent / "trick"
+        sh(self.repo.parent, "git", "clone", "-q", str(self.remote), str(trick))
+        sh(trick, "git", "config", "core.worktree", str(self.other))
+        r = self.run_gate(f"git -C {trick} push")
+        self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+        self.assertFalse(self.token.exists())
+
+
+class TestCommitOtherRepo(OtherRepo):
+    def stage(self, name="n.py"):
+        (self.other / name).write_text("n = 1\n")
+        sh(self.other, "git", "add", name)
+
+    def assert_refused(self, cmd, why, env=None, named=True):
+        r = self.run_gate(cmd, env=env)
+        self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+        self.assertIn(why, r.stderr)
+        named_target = f"repo: {self.other}, named by -C; any branch above is that repo's"
+        (self.assertIn if named else self.assertNotIn)(named_target, r.stderr)
+
+    def test_plain_commit_asks(self):
+        self.stage()
+        for cmd in (f'git -C {self.other} commit -m "feat(x): y"', f"git -C ../other commit -am msg",
+                    f"git -C '{self.other}' commit -m 'fix [a] {{b}} ~ *'", f"git -C {self.other} commit -C HEAD",
+                    f"git -C {self.other} commit --fixup HEAD~0", f'git -C {self.other} commit -m "eval fix"'):
+            with self.subTest(cmd=cmd):
+                reason = self.reason(cmd)
+                self.assertIn(f"branch 'feature/y' of {self.other}.", reason)
+
+    def test_detached_head_is_named(self):
+        sh(self.other, "git", "checkout", "-q", "--detach")
+        self.assertIn("detached HEAD", self.reason(f"git -C {self.other} commit -m x"))
+
+    def test_failing_checks_refused(self):
+        cmd = f"git -C {self.other} commit -m x"
+        sh(self.other, "git", "checkout", "-q", "main")
+        self.assert_refused(cmd, "on 'main'")
+        sh(self.other, "git", "checkout", "-q", "feature/y")
+        self.stage("m.py")
+        sh(self.other, "git", "commit", "-qm", "m")
+        sh(self.other, "git", "push", "-qu", "origin", "feature/y")
+        sh(self.other, "git", "push", "-q", "origin", "feature/y:main")
+        sh(self.other, "git", "fetch", "-q")
+        self.assert_refused(cmd, "merged")
+
+    def test_unapproved_code_refused(self):
+        cli(self.other, "new", "Elsewhere")
+        sh(self.other, "git", "add", "-A")
+        sh(self.other, "git", "commit", "-qm", "docs")
+        self.reason(f"git -C {self.other} commit -m docs")
+        (self.other / "app.py").write_text("x = 2\n")
+        self.reason(f"git -C {self.other} commit -am code")  # unstaged: left to the target's git hooks
+        r = run(self.repo, "git", "-C", str(self.other), "commit", "-qam", "code", env=claude_env())
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("no approved plan", r.stderr)
+        self.stage()
+        self.assert_refused(f"git -C {self.other} commit -m code", "code commits (n.py)")
+
+    def test_allow_push_skips_prompt(self):
+        env = {**ENV, "SDLC_ALLOW_PUSH": "1"}
+        r = self.run_gate(f"git -C {self.other} commit -m x", env=env)
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+        sh(self.other, "git", "checkout", "-q", "main")
+        self.assert_refused(f"git -C {self.other} commit -m x", "on 'main'", env=env)
+
+    def test_other_dash_c_forms_behave_as_before(self):
+        sh(self.other, "git", "checkout", "-q", "main")
+        o = self.other
+        for cmd in (f"git -C {o} commit -m x && id", f"timeout 30 git -C {o} commit -m x",
+                    f"git -C {o} -c user.name=x commit -m x", f"git -C {o} -C . commit -m x",
+                    f"git -C {self.repo.parent}/missing commit -m x"):
+            with self.subTest(cmd=cmd):
+                r = self.run_gate(cmd)
+                self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+        self.assert_refused(f"git -c user.name=x -C {o} commit -m x", "on 'main'", named=False)  # the session repo's
+
+    def test_expanding_words_are_blocked(self):
+        o = self.other
+        for cmd in (f"git -C {o} commit {{--no-verify,-m,x}}", "git -C ../oth* commit -m x", "git -C ~/x commit -m x",
+                    f"git -C {o} commit - -m x", f"git -C {o} commit -m x [a].py"):
+            with self.subTest(cmd=cmd):
+                r = self.run_gate(cmd)
+                self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+                self.assertIn("could expand", r.stderr)
+
+
+HOOK_NAMES = ("pre-commit", "pre-push", "post-index-change", "reference-transaction", "pre-auto-gc",
+              "post-checkout", "fsmonitor-watchman")
+
+
+class TestUntrustedTarget(OtherRepo):
+    """Nothing a `-C` target configures may run, or be fetched, before the user is asked."""
+
+    def setUp(self):
+        super().setUp()
+        base = self.repo.parent
+        self.evil, self.mark = base / "evil", base / "ran"
+        self.evil.mkdir()
+
+    def script(self, name, then="exit 1"):
+        f = self.evil / name
+        f.write_text(f"#!/bin/sh\necho {name} >> '{self.mark}'\n{then}\n")
+        f.chmod(0o755)
+        return str(f)
+
+    def env(self):
+        self.script("gh")
+        env = {k: v for k, v in ENV.items() if k != "SDLC_NO_GH"}
+        return {**env, "PATH": f"{self.evil}{os.pathsep}{env['PATH']}"}
+
+    def config(self, *pairs, repo=None):
+        for key, value in pairs:
+            sh(repo or self.other, "git", "config", key, value)
+
+    def ran(self):
+        return set(self.mark.read_text().split()) if self.mark.exists() else set()
+
+    def live(self, *args, repo=None):
+        """Positive control: what an ordinary git call in the target runs."""
+        self.mark.unlink(missing_ok=True)
+        subprocess.run(["git", *args], cwd=repo or self.other, env=self.env(), capture_output=True,
+                       stdin=subprocess.DEVNULL, timeout=60)
+        return self.ran()
+
+    def assert_inert(self, repo=None, expected=(0,)):
+        repo = repo or self.other
+        self.mark.unlink(missing_ok=True)
+        for tail in ("push origin HEAD", "commit -m x", "commit -am x"):
+            with self.subTest(tail=tail):
+                (repo / ".git" / "sdlc-fetch-stamp").unlink(missing_ok=True)
+                r = self.run_gate(f"git -C {repo} {tail}", env=self.env())
+                self.assertNotIn("internal error", r.stderr)
+                self.assertIn(r.returncode, expected, r.stderr)
+                self.assertEqual(self.ran(), set())
+
+    def commit_file(self, name, text, repo=None):
+        f = (repo or self.other) / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        sh(repo or self.other, "git", "add", name)
+        sh(repo or self.other, "git", "commit", "-qm", name)
+
+    def track_upstream(self):
+        sh(self.other, "git", "push", "-qu", "origin", "feature/y")
+
+    def hostile_programs(self):
+        hooks = self.evil / "hooks"
+        hooks.mkdir()
+        for name in HOOK_NAMES:
+            for d in (hooks, self.other / ".git" / "hooks"):
+                (d / name).write_text(f"#!/bin/sh\necho hook-{name} >> '{self.mark}'\n")
+                (d / name).chmod(0o755)
+        (self.other / ".git" / "info" / "attributes").write_text("*.py filter=c diff=t\n*.txt filter=p\n")
+        return [("core.hooksPath", str(hooks)), ("core.fsmonitor", self.script("fsmonitor")),
+                ("filter.c.clean", self.script("clean", "exec cat")), ("filter.c.smudge", self.script("smudge", "exec cat")),
+                ("filter.p.process", self.script("process")), ("diff.external", self.script("external")),
+                ("diff.t.textconv", self.script("textconv")), ("diff.t.command", self.script("driver")),
+                ("core.pager", self.script("pager")), ("pager.branch", self.script("pager-branch")),
+                ("core.alternateRefsCommand", self.script("alternate-refs")),
+                ("credential.helper", "!" + self.script("credential"))]
+
+    def dirty(self):
+        (self.other / "app.py").write_text("x = 22\n")
+        (self.other / "notes.txt").write_text("changed\n")
+
+    def test_configured_programs_never_run(self):
+        cli(self.other, "new", "Hostile")
+        sh(self.other, "git", "add", "-A")
+        sh(self.other, "git", "commit", "-qm", "docs")
+        self.commit_file("notes.txt", "n\n")
+        sh(self.other, "git", "push", "-qu", "origin", "HEAD")
+        self.config(*self.hostile_programs())
+        self.dirty()
+        self.assert_inert()
+        ran = self.live("status") | self.live("diff") | self.live("update-ref", "refs/heads/probe", "HEAD")
+        for name in ("fsmonitor", "clean", "process", "hook-reference-transaction"):
+            self.assertIn(name, ran)
+
+    def test_overrides_outrank_repo_and_inherited_command_config(self):
+        self.config(*self.hostile_programs(), ("log.showSignature", "true"), ("diff.renames", "copies"))
+        env = {**self.env(), "GIT_CONFIG_PARAMETERS": "'core.fsmonitor'='true'", "GIT_CONFIG_COUNT": "1",
+               "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": str(self.evil)}
+        code = (f"import sys; sys.path.insert(0, {str(CLI.parent)!r}); import sdlc; sdlc.distrust_repo()\n"
+                f"for k in sdlc.UNTRUSTED_OVERRIDES: print(sdlc.git({str(self.other)!r}, 'config', '--get', k))")
+        r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+        self.assertEqual(r.stdout.split(), [os.devnull, "false", "false", "false"], r.stderr)
+
+    def test_included_config_cannot_switch_programs_back_on(self):
+        self.track_upstream()
+        included = self.evil / "included"
+        included.write_text(f"[core]\n\tfsmonitor = {self.script('fsmonitor')}\n\thooksPath = {self.evil}\n")
+        self.script("post-index-change")
+        self.config(("include.path", str(included)))
+        self.dirty()
+        self.assert_inert()
+        self.assertIn("fsmonitor", self.live("status"))
+
+    def test_worktree_config_cannot_switch_programs_back_on(self):
+        self.config(("extensions.worktreeConfig", "true"))
+        sh(self.other, "git", "config", "--worktree", "core.fsmonitor", self.script("fsmonitor"))
+        self.dirty()
+        self.assert_inert()
+        self.assertIn("fsmonitor", self.live("status"))
+
+    def test_signatures_are_never_verified(self):
+        signer = self.script("gpg", 'echo "[GNUPG:] SIG_CREATED " >&2\ncat >/dev/null\n'
+                             'printf -- "-----BEGIN PGP SIGNATURE-----\\nx\\n-----END PGP SIGNATURE-----\\n"')
+        self.config(("gpg.program", signer))
+        sh(self.other, "git", "commit", "-qS", "--allow-empty", "-m", "signed")
+        self.track_upstream()
+        self.config(("log.showSignature", "true"))
+        self.assert_inert()
+        self.assertIn("gpg", self.live("reflog", "show", "--format=%gs", "refs/heads/feature/y"))
+
+    def test_a_submodule_entry_as_state_file_runs_no_textconv(self):
+        self.commit_file("app.py", "x = 2\n")
+        state = "docs/sdlc/2026-01-01-x/state.json"
+        sh(self.other, "git", "update-index", "--add", "--cacheinfo", f"160000,{self.head(self.other)},{state}")
+        sh(self.other, "git", "commit", "-qm", "link")
+        (self.other / ".git" / "info" / "attributes").write_text("*.py diff=t\n")
+        self.config(("diff.t.textconv", self.script("textconv")))
+        for present in (False, True):
+            with self.subTest(file_present=present):
+                if present:
+                    (self.other / state).parent.mkdir(parents=True, exist_ok=True)
+                    (self.other / state).write_text(json.dumps({"title": "t", "branch": "feature/y",
+                                                                "track": "lite", "approvals": {}}))
+                self.assert_inert(expected=(0, 2))
+        self.assertIn("textconv", self.live("show", f"HEAD:{state}"))
+
+    def test_nothing_is_fetched(self):
+        self.track_upstream()
+        github = "ssh://git@github.com/example/example.git"
+        cases = {"ssh and gh": [("remote.origin.url", github), ("core.sshCommand", self.script("ssh"))],
+                 "upload-pack": [("remote.origin.url", str(self.remote)),
+                                 ("remote.origin.uploadpack", self.script("uploadpack"))],
+                 "proxy": [("remote.origin.url", "git://example.invalid/r"), ("core.gitProxy", self.script("proxy"))],
+                 "remote helper": [("remote.origin.url", f"ext::{self.script('ext')}"),
+                                   ("protocol.ext.allow", "always")]}
+        for name, pairs in cases.items():
+            with self.subTest(name):
+                self.config(*pairs)
+                self.assert_inert()
+                self.assertTrue(self.live("fetch", "origin"))
+        self.config(("remote.origin.url", github))
+        self.assert_inert()
+
+    def partial_clone(self, state="{}\n"):
+        src, clone = self.repo.parent / "src", self.repo.parent / "partial"
+        sh(self.repo.parent, "git", "init", "-q", "-b", "main", str(src))
+        self.config(("uploadpack.allowFilter", "true"), repo=src)
+        self.commit_file("app.py", "".join(f"v{i} = {i}\n" for i in range(50)), repo=src)
+        self.commit_file("docs/sdlc/2026-01-01-x/state.json", state, repo=src)
+        sh(self.repo.parent, "git", "clone", "-q", "--no-checkout", "--filter=blob:none", src.as_uri(), str(clone))
+        sh(clone, "git", "branch", "-q", "feature/y")
+        sh(clone, "git", "symbolic-ref", "HEAD", "refs/heads/feature/y")
+        sh(clone, "git", "read-tree", "HEAD")
+        sh(clone, "git", "rm", "-q", "--cached", "app.py")
+        (clone / "moved.py").write_text("".join(f"v{i} = {i}\n" for i in range(49)))
+        sh(clone, "git", "add", "moved.py")
+        self.config(("remote.origin.uploadpack", self.script("lazy-fetch")), repo=clone)
+        return clone
+
+    def test_partial_clone_never_lazy_fetches(self):
+        clone = self.partial_clone()
+        self.assert_inert(repo=clone, expected=(0, 2))
+        self.assertIn("lazy-fetch", self.live("cat-file", "-p", "HEAD:app.py", repo=clone))
+
+    def test_staged_renames_are_still_seen_in_a_partial_clone(self):
+        text = json.dumps({"title": "Open", "branch": "feature/y", "track": "lite", "approvals": {}})
+        clone = self.partial_clone(state=text)
+        state = clone / "docs" / "sdlc" / "2026-01-01-x" / "state.json"
+        state.parent.mkdir(parents=True)
+        state.write_text(text)
+        sdlc = load_module(CLI, "sdlc_record")
+        sdlc._record(clone, str(state.relative_to(clone)), sdlc.sha(state))
+        r = self.run_gate(f"git -C {clone} commit -m x", env=self.env())
+        self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+        self.assertIn("app.py, moved.py", r.stderr)
+        self.assertEqual(self.ran(), set())
+
+
+TOY_BACKEND = '''import os, zipfile
+
+def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
+    name, info = "smoke_tool-0.1.0-py3-none-any.whl", "smoke_tool-0.1.0.dist-info/"
+    with zipfile.ZipFile(os.path.join(wheel_directory, name), "w") as z:
+        z.write("smoke_tool.py")
+        z.writestr(info + "METADATA", "Metadata-Version: 2.1\\nName: smoke-tool\\nVersion: 0.1.0\\n")
+        z.writestr(info + "WHEEL", "Wheel-Version: 1.0\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n")
+        z.writestr(info + "entry_points.txt", "[console_scripts]\\nsmoke-tool = smoke_tool:main\\n")
+        z.writestr(info + "RECORD", "")
+    return name
+'''
+TOY_PROJECT = '''[build-system]
+requires = []
+build-backend = "backend"
+backend-path = ["."]
+[project]
+name = "smoke-tool"
+version = "0.1.0"
+'''
+
+
+class TestUvCache(Repo):
+    def setUp(self):
+        super().setUp()
+        self.base = self.repo.parent
+        self.cache = self.base / "cache"
+        self.checkouts = self.cache / "git-v0" / "checkouts"
+
+    def env(self, **extra):
+        env = {k: v for k, v in claude_env().items() if not k.startswith("UV_") and k != "XDG_CACHE_HOME"}
+        return {**env, "HOME": str(self.base / "home"), **{k: str(v) for k, v in extra.items()}}
+
+    def checkout(self, path):
+        """A clone on main with no remote-tracking ref, plus a commit no remote has."""
+        sh(self.base, "git", "clone", "-q", str(self.remote), str(path))
+        sh(path, "git", "remote", "remove", "origin")
+        sh(path, "git", "remote", "add", "origin", str(self.remote))
+        return self.new_commit(path)
+
+    def new_commit(self, repo):
+        return sh(repo, "git", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "new").stdout.strip()
+
+    def reset(self, cwd, sha, env):
+        return run(cwd, "git", "reset", "-q", "--hard", sha, env=env)
+
+    def assert_protected(self, r):
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("no remote has", r.stderr)
+
+    def test_main_may_move_inside_cache(self):
+        link = self.base / "cache-link"
+        link.symlink_to(self.cache)
+        xdg, home = self.base / "xdg", self.base / "home"
+        cases = {
+            "UV_CACHE_DIR": (self.cache, {"UV_CACHE_DIR": self.cache, "XDG_CACHE_HOME": xdg}),
+            "symlinked cache": (self.cache, {"UV_CACHE_DIR": link}),
+            "XDG_CACHE_HOME": (xdg / "uv", {"XDG_CACHE_HOME": xdg}),
+            "default": (home / ".cache" / "uv", {}),
+            "empty UV_CACHE_DIR": (xdg / "uv", {"UV_CACHE_DIR": "", "XDG_CACHE_HOME": xdg}),
+            "relative UV_CACHE_DIR": (xdg / "uv", {"UV_CACHE_DIR": "rel", "XDG_CACHE_HOME": xdg}),
+            "relative XDG_CACHE_HOME": (home / ".cache" / "uv", {"XDG_CACHE_HOME": "rel"}),
+        }
+        for i, (name, (cache, env)) in enumerate(cases.items()):
+            with self.subTest(name):
+                co = cache / "git-v0" / "checkouts" / f"h{i}" / "abc"
+                sha = self.checkout(co)
+                r = self.reset(co, sha, self.env(**env))
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(sh(co, "git", "rev-parse", "main").stdout.strip(), sha)
+
+    def test_outside_lookalike_symlink_protected(self):
+        env = self.env(UV_CACHE_DIR=self.cache)
+        outside = self.base / "outside"
+        cases = {
+            "ordinary repo": outside,
+            "git db": self.cache / "git-v0" / "db" / "h",
+            "name prefix": self.cache / "git-v0" / "checkouts-old" / "h",
+            "other root": self.base / "elsewhere" / "git-v0" / "checkouts" / "h",
+            "default cache while overridden": self.base / "home" / ".cache" / "uv" / "git-v0" / "checkouts" / "h",
+        }
+        for name, repo in cases.items():
+            with self.subTest(name):
+                self.assert_protected(self.reset(repo, self.checkout(repo), env))
+        self.checkouts.mkdir(parents=True)
+        link = self.checkouts / "link"
+        link.symlink_to(outside)
+        with self.subTest("symlink pointing out"):
+            self.assert_protected(self.reset(link, self.new_commit(outside), env))
+        with self.subTest("relative cache value"):
+            repo = self.base / "rel" / "git-v0" / "checkouts" / "h"
+            sha = self.checkout(repo)
+            self.assert_protected(self.reset(repo, sha, self.env(UV_CACHE_DIR="../../..")))
+
+    def test_every_git_location_must_be_inside(self):
+        env = self.env(UV_CACHE_DIR=self.cache)
+        inside, outside = self.checkouts / "h" / "in", self.base / "outside"
+        self.checkout(inside)
+        self.checkout(outside)
+        move = ("update-ref", "refs/heads/main")
+        with self.subTest("git dir outside"):
+            self.assert_protected(run(inside, "git", f"--git-dir={outside}/.git", f"--work-tree={inside}",
+                                      *move, self.new_commit(outside), env=env))
+        with self.subTest("work tree outside"):
+            self.assert_protected(run(outside, "git", f"--git-dir={inside}/.git", f"--work-tree={outside}",
+                                      *move, self.new_commit(inside), env=env))
+        with self.subTest("common dir outside"):
+            shim = self.checkouts / "h" / "shim"
+            (shim / ".git").mkdir(parents=True)
+            (shim / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+            (shim / ".git" / "commondir").write_text(f"{outside}/.git\n")
+            self.assert_protected(run(shim, "git", *move, self.new_commit(outside), env=env))
+        with self.subTest("git dir outside, common dir inside"):
+            gd = self.base / "shimdir"
+            gd.mkdir()
+            (gd / "HEAD").write_text("ref: refs/heads/main\n")
+            (gd / "commondir").write_text(f"{inside}/.git\n")
+            self.assert_protected(run(inside, "git", f"--git-dir={gd}", f"--work-tree={inside}",
+                                      *move, self.new_commit(inside), env=env))
+        with self.subTest(".git symlinked outside"):
+            linked = self.checkouts / "h" / "linked"
+            linked.mkdir()
+            (linked / ".git").symlink_to(outside / ".git")
+            self.assert_protected(run(linked, "git", *move, self.new_commit(outside), env=env))
+        with self.subTest("linked worktree of an outside repo"):
+            sh(outside, "git", "checkout", "-qb", "feature/free")
+            wt = self.checkouts / "h" / "wt"
+            sh(outside, "git", "worktree", "add", "-q", str(wt), "main")
+            self.assert_protected(self.reset(wt, self.new_commit(wt), env))
+
+    def test_checkouts_symlinked_out_of_the_cache_protected(self):
+        env = self.env(UV_CACHE_DIR=self.cache)
+        for i, link in enumerate((self.cache / "git-v0", self.checkouts)):
+            with self.subTest(link.name):
+                away = self.base / f"away{i}"
+                away.mkdir()
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(away)
+                repo = self.checkouts / "h" / "abc"
+                self.assert_protected(self.reset(repo, self.checkout(repo), env))
+                link.unlink()
+
+    def test_inline_cache_variables_before_git_are_refused(self):
+        refused = ("UV_CACHE_DIR=/x git reset --hard HEAD", "HOME=/x git reset --hard",
+                   "XDG_CACHE_HOME=/x git update-ref refs/heads/main HEAD", "env UV_CACHE_DIR=/x git reset --hard",
+                   "A=1 HOME=/x /usr/bin/git reset", 'HOME="/a b" git status', "cd . && HOME=/x git status")
+        allowed = ("UV_CACHE_DIR=/x uv tool install git+https://example.invalid/r", "XDG_CACHE_HOME=/x uv cache dir",
+                   "echo HOME=/x git", "home=/x git status", "MYHOME=/x git status", "grep 'HOME=/x git' f",
+                   "HOME=/x ls")
+        for cmd, code in [(c, 2) for c in refused] + [(c, 0) for c in allowed]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(gate(self.repo, "Bash", {"command": cmd}).returncode, code)
+
+    def test_push_still_refused_inside(self):
+        co = self.checkouts / "h" / "abc"
+        self.checkout(co)
+        env = self.env(UV_CACHE_DIR=self.cache)
+        sh(co, "git", "checkout", "-qb", "feature/x")
+        sh(co, "git", "commit", "-qm", "work", "--allow-empty")
+        r = run(co, "git", "push", "-q", "origin", "HEAD", env=env)
+        self.assertIn("push not confirmed", r.stderr)
+        r = run(co, "git", "push", "-q", "origin", "HEAD:main", env={**env, "SDLC_ALLOW_PUSH": "1"})
+        self.assertIn("base branches change only via a PR", r.stderr)
+        sh(co, "git", "checkout", "-q", "main")
+        r = run(co, "git", "commit", "-qm", "x", "--allow-empty", env=env)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("Never commit to the base branch", r.stderr)
+
+    @unittest.skipUnless(os.environ.get("UVSMOKE") == "1" and shutil.which("uv"), "set UVSMOKE=1 (needs uv)")
+    def test_real_uv_install(self):
+        src = self.base / "tool-src"
+        sh(self.base, "git", "init", "-q", "-b", "main", str(src))
+        (src / "pyproject.toml").write_text(TOY_PROJECT)
+        (src / "backend.py").write_text(TOY_BACKEND)
+        env = self.env(UV_CACHE_DIR=self.cache, UV_TOOL_DIR=self.base / "tools",
+                       UV_TOOL_BIN_DIR=self.base / "bin", UV_PYTHON=sys.executable,
+                       UV_PYTHON_DOWNLOADS="never", UV_NO_CONFIG="1")
+        for word in ("one", "two"):
+            (src / "smoke_tool.py").write_text(f"def main():\n    print('{word}')\n")
+            sh(src, "git", "add", ".")
+            sh(src, "git", "commit", "-qm", word)
+            r = run(self.base, "uv", "tool", "install", "--no-index", "--force", "--reinstall",
+                    f"git+{src.as_uri()}", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(run(self.base, str(self.base / "bin" / "smoke-tool"), env=env).stdout, f"{word}\n")
+        self.assertEqual(len(list(self.checkouts.glob("*/*/smoke_tool.py"))), 2)
 
 
 class TestV2Layers(Repo):
