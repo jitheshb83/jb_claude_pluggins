@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from test_sdlc import CLI, ENV, GOOD_PLAN, PLUGIN, Repo, cli, gate, sh
+from test_sdlc import CLI, ENV, GOOD_PLAN, PLUGIN, Repo, cli, council_fixture, gate, sh
 
 sys.path.insert(0, str(PLUGIN / "scripts"))
 import sdlc  # noqa: E402
@@ -89,7 +89,7 @@ class RouteTest(Repo):
 
     def test_route_by_track(self):
         self.assertEqual(self.route("judge", "--track", "full"),
-                         {"agent": "sdlc-reviewer", "model": "opus", "effort": "medium", "max_turns": 40})
+                         {"agent": "sdlc-judge", "model": "opus", "effort": "medium", "max_turns": 20})
         self.assertEqual(self.route("judge", "--track", "lite")["model"], "sonnet")
         self.assertEqual(self.route("scout")["model"], "haiku")
         cli(self.repo, "new", "Big", "--track", "full")
@@ -111,7 +111,7 @@ class RouteTest(Repo):
                 self.assertIn(r["model"], ("haiku", "sonnet", "opus"), role)
 
     def test_frontmatter_matches_routes(self):
-        for role in ("scout", "builder", "reviewer"):
+        for role in ("scout", "builder", "reviewer", "seat", "judge"):
             text = (PLUGIN / "agents" / f"sdlc-{role}.md").read_text().split("---")[1]
             fm = dict(ln.split(": ", 1) for ln in text.strip().splitlines() if ": " in ln)
             r = sdlc.ROUTES[role]["lite"]
@@ -241,7 +241,8 @@ class LedgerTest(LedgerBase):
             f.write(line[30:] + "\n")
         self.stop(main)
         self.assertEqual([r["input_tokens"] for r in self.records()], [10, 20])
-        self.assertEqual(sorted(f.name for f in self.activity.parent.iterdir()), ["activity.jsonl", "marks.json"])
+        self.assertEqual(sorted(f.name for f in self.activity.parent.iterdir()),
+                         ["activity.jsonl", "marks.json", "marks.lock"])
 
     def test_truncated_transcript_counts_only_past_high_water(self):
         ts = [f"2999-01-01T00:{i // 60:02d}:{i % 60:02d}Z" for i in range(300)]
@@ -355,6 +356,7 @@ class StatusTest(LedgerBase):
         spend = self.status_with(self.config)["spend"]
         self.assertEqual((spend["budget_tokens"], spend["tokens_left"], spend["budget_usd"]), (2000000, 1999850, "10"))
         (self.d / "plan.md").write_text(GOOD_PLAN)
+        council_fixture(self.repo, "plan")
         r = subprocess.run([sys.executable, str(CLI), "approve", "plan", "--note", "user: go"], cwd=self.repo,
                            capture_output=True, text=True, env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)

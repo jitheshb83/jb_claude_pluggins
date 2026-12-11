@@ -1,6 +1,6 @@
 ---
 name: sdlc-plan
-description: SDLC phase 2. Writes plan.md (approach, files, ordered steps, an acceptance-criterion-to-test map and verification commands; on the lite track it also holds the goal and acceptance criteria) and gets the user's approval, which unlocks code edits. Use when the active SDLC feature is in the plan phase, or the user asks to plan, re-plan or approve an implementation plan.
+description: SDLC phase 2. Writes plan.md (approach, files, ordered steps, an acceptance-criterion-to-test map and verification commands; on the lite track it also holds the goal and acceptance criteria), runs the plan council (seats plus a judge) and gets the user's approval, which unlocks code edits. Use when the active SDLC feature is in the plan phase, or the user asks to plan, re-plan or approve an implementation plan.
 effort: high
 ---
 
@@ -63,10 +63,28 @@ exist to prevent, so use Claude Code's own mechanism first:
 
      Use at most 2 diagrams. Run `sdlc.py check-diagrams`; `approve plan`
      refuses if a diagram fails the lint or a required one is missing.
-5. **Approval, always before any implementation.** Show the plan (on the
+5. **Plan council, before you show the plan.** Formats and lenses:
+   `${CLAUDE_PLUGIN_ROOT}/references/council.md`.
+   - `sdlc.py route seat` gives the model, effort and `lenses`. Spawn one
+     `sdlc-seat` per lens **in one message**, labelled A, B, ... Brief each
+     with the feature dir, `plan.md` and its lens only: no author, no other
+     seat.
+   - If every seat says APPROVE with no important finding, skip the judge.
+     Otherwise spawn `sdlc-judge` (`sdlc.py route judge`) with the seat
+     blocks, labelled A–D only.
+   - Append the round to `council-plan.md`, then run
+     `sdlc.py council record plan`. It refuses uncited findings, missing
+     seats or judge, and seat runs the ledger doesn't show.
+   - On `REVISE`, fix plan.md and run a delta round: brief the seats with
+     only `sdlc.py council diff plan` and the open must-fix list. At most 3
+     rounds; `ESCALATED` goes to the user with the must-fix list. If they
+     fix plan.md themselves and accept it, record their decision with
+     `sdlc.py council override plan --note "<user's words>"`.
+6. **Approval, always before any implementation.** Show the plan (on the
    lite track: the Goal, the Acceptance criteria, the Changes table and the
-   diagram link) and ask whether to approve or change it. `approve plan`
-   refuses when a section is empty, when Evidence cites nothing actually
+   diagram link) and the council verdict, and ask whether to approve or
+   change it. `approve plan` refuses without a council verdict for this
+   exact plan.md, when a section is empty, when Evidence cites nothing actually
    read or run, when an open question remains, when a diagram is broken or
    missing, or when `--note` is missing. Once the user approves:
    ```bash

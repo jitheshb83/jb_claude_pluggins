@@ -1,5 +1,6 @@
 """End-to-end tests for sdlc.py and the PreToolUse gate, against throwaway git repos."""
 import datetime as dt
+import hashlib
 import json
 import os
 import shutil
@@ -34,9 +35,38 @@ def sh(cwd, *args, check=True):
     return subprocess.run(args, cwd=cwd, env=ENV, capture_output=True, text=True, check=check)
 
 
+def council_fixture(cwd, ph):
+    """Stand-in for a real council on flagged features: a clean round, seat runs in the ledger, `council record`."""
+    try:
+        top = Path(sh(cwd, "git", "rev-parse", "--show-toplevel").stdout.strip())
+        d = top / json.loads(sh(cwd, sys.executable, str(CLI), "status").stdout)["dir"]
+        state = json.loads((d / "state.json").read_text())
+    except (subprocess.CalledProcessError, ValueError, KeyError, OSError):
+        return
+    v = state.get("verdicts", {}).get(ph, {})
+    plan = d / "plan.md"
+    subject = (hashlib.sha256(plan.read_bytes()).hexdigest() if plan.exists() else None) if ph == "plan" \
+        else sh(cwd, "git", "rev-parse", "HEAD").stdout.strip()
+    if not state.get("council") or v.get("verdict") == "APPROVE" and subject in (v.get("sha256"), v.get("head")):
+        return
+    seats = "".join(f"### Seat {c}\n| # | severity | ref | finding |\n|---|---|---|---|\nSeat verdict: APPROVE\n\n"
+                    for c in "ABCD")
+    (d / f"council-{ph}.md").write_text(f"# Council: {ph}\n\n## Round 1\n\n{seats}")
+    ledger = Path(cwd) / sh(cwd, "git", "rev-parse", "--git-common-dir").stdout.strip() / "sdlc-vault" / d.name
+    ledger.mkdir(parents=True, exist_ok=True)
+    rec = {"ts": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "kind": "agent", "phase": ph,
+           "agent": "jb-sdlc-plugin:sdlc-seat", "status": "ok"}
+    with (ledger / "activity.jsonl").open("a") as f:
+        f.write((json.dumps(rec) + "\n") * 4)
+    sh(cwd, sys.executable, str(CLI), "council", "record", ph, check=False)
+
+
 def cli(cwd, *args, check=True):
     if args[:1] == ("new",) and "--why" not in args:
         args = (*args, "--why", "app.py:1 one file, no risk triggers")
+    fixture = os.environ.get("SDLC_TEST_NO_COUNCIL_FIXTURE") != "1"
+    if fixture and args[:2] in (("approve", "plan"), ("approve", "review")):
+        council_fixture(cwd, args[1])
     return sh(cwd, sys.executable, str(CLI), *args, check=check)
 
 

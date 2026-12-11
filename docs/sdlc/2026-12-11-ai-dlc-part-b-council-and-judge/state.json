@@ -1,0 +1,72 @@
+{
+  "title": "AI-DLC part B: council and judge",
+  "slug": "ai-dlc-part-b-council-and-judge",
+  "track": "full",
+  "branch": "feature/ai-dlc-part-b-council-and-judge",
+  "base": "main",
+  "created": "2026-12-11T13:39:56+01:00",
+  "approvals": {
+    "spec": {
+      "at": "2026-12-11T14:02:33+01:00",
+      "note": "User: 'lets do it' (Part B spec, council on plan+code, ledger proof)",
+      "sha256": "92c43580a324b0a3c4b593c309e79be3167f727d0e82588c72d9526d336cf2c0"
+    },
+    "plan": {
+      "at": "2026-12-11T14:17:36+01:00",
+      "note": "User: 'yes approve it' (Part B plan, helper fixture, code-only binding)",
+      "sha256": "4406e2644b36f2fa480e832ed14256522a1e9ca606d36ff4b5fe27769b865619"
+    },
+    "build": {
+      "at": "2026-12-11T15:15:04+01:00",
+      "note": "",
+      "evidence": "fix round 1 (b47758c): python3 -m unittest discover -s plugins/jb-sdlc-plugin/tests -q: Ran 245 tests OK (skipped=1), re-run in main session; claude plugin validate: passed (builder); live council run pending 0.5.0 install"
+    },
+    "review": {
+      "at": "2026-12-11T15:17:05+01:00",
+      "note": "13 fixed (F1-F4, N1-N9), N10 follow-up, N11 dropped, 2 new nits to part C",
+      "sha256": "9e1c60ae56242971cf024d945c72496ca3af00d3aaa4d57f467563cb89e381a8"
+    },
+    "ship": {
+      "at": "2026-12-11T15:17:18+01:00",
+      "note": ""
+    }
+  },
+  "history": [
+    {
+      "at": "2026-12-11T13:39:56+01:00",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-11T13:39:56+01:00",
+      "event": "rationale: full: new subsystem (council seat + judge agents, judge-verdict gate in approve) across >5 files; evidence: plugins/jb-sdlc-plugin/scripts/sdlc.py:43-44 seat/judge routes are placeholders pointing at sdlc-reviewer; plugins/jb-sdlc-plugin/skills/sdlc/SKILL.md:48 no council spawn step"
+    },
+    {
+      "at": "2026-12-11T14:02:33+01:00",
+      "event": "approved spec"
+    },
+    {
+      "at": "2026-12-11T14:17:36+01:00",
+      "event": "approved plan"
+    },
+    {
+      "at": "2026-12-11T14:57:34+01:00",
+      "event": "approved build"
+    },
+    {
+      "at": "2026-12-11T15:04:00+01:00",
+      "event": "reopened build: review fixes round 1: user approved F1-F3, F4 as user override (council override --note), nits N1 N2 N3 N4 N5 N6 N7 N8 N9"
+    },
+    {
+      "at": "2026-12-11T15:15:04+01:00",
+      "event": "approved build"
+    },
+    {
+      "at": "2026-12-11T15:17:05+01:00",
+      "event": "approved review"
+    },
+    {
+      "at": "2026-12-11T15:17:18+01:00",
+      "event": "approved ship"
+    }
+  ]
+}
