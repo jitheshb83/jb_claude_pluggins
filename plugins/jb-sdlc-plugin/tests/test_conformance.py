@@ -4,7 +4,12 @@ import os
 import unittest
 from unittest import mock
 
-from test_sdlc import Repo, cli
+from test_sdlc import Repo, cli, sdlc, sh
+
+SPEC = "# Spec\n## Acceptance criteria\n- AC1: given a, then b\n- AC2: given c, then d\n## Decisions\n- none\n"
+PLAN = ("# Plan\n## Changes\n| File | Change |\n|---|---|\n| `app.py` | tweak x |\n"
+        "## Test plan\n| AC | Test | Kind |\n|---|---|---|\n| AC1 | `tests/test_app.py::test_y` | unit |\n"
+        "| AC2 | tests/test_app.py::test_z | unit |\n")
 
 
 class KeepFlag(Repo):
@@ -18,10 +23,187 @@ class KeepFlag(Repo):
         return json.loads((self.feature_dir() / "state.json").read_text())
 
 
-class GenerateTest(KeepFlag):
-    def test_cmd_new_sets_flag(self):
+class Feature(KeepFlag):
+    def setUp(self):
+        super().setUp()
         cli(self.repo, "new", "Thing", "--track", "full")
-        self.assertIs(self.state()["conformance"], True)
+        self.d = self.feature_dir()
+        (self.d / "spec.md").write_text(SPEC)
+        (self.d / "plan.md").write_text(PLAN)
+
+    def commit(self, **files):
+        for name, body in files.items():
+            (self.repo / name).write_text(body)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-qm", "work")
+
+    def run_conformance(self, *args, check=True):
+        return cli(self.repo, "conformance", *args, check=check)
+
+    def run_state(self):
+        return json.loads((self.d / "state.json").read_text())
+
+    def md(self):
+        return (self.d / "conformance.md").read_text()
+
+    def analyze(self):
+        return sdlc.analyze_conformance(self.repo, sdlc.load(self.d / "state.json"))
+
+
+class ParseTest(unittest.TestCase):
+    def test_ac_ids_from_spec_and_lite_plan(self):
+        self.assertEqual(sdlc.parse_acs(SPEC), ["AC1", "AC2"])
+        lite = "# Plan\n## Acceptance criteria\n- **AC1**: a\n* AC3: c\nnot a bullet AC9\n## Steps\n- AC7: no\n"
+        self.assertEqual(sdlc.parse_acs(lite), ["AC1", "AC3"])
+
+    def test_ac1_does_not_match_ac10(self):
+        tests = sdlc.parse_test_plan("## Test plan\n| AC10 | tests/a.py::t |\n")
+        self.assertEqual(list(tests), ["AC10"])
+
+    def test_ranges_and_lists_expand(self):
+        plan = ("## Test plan\n| AC2\u2013AC4 | tests/a.py::t |\n| AC6-AC7 | tests/b.py::t |\n"
+                "| `AC9`, AC11 | tests/c.py::t |\n")
+        self.assertEqual(sorted(sdlc.parse_test_plan(plan)),
+                         ["AC11", "AC2", "AC3", "AC4", "AC6", "AC7", "AC9"])
+
+    def test_two_and_three_column_test_plan(self):
+        plan = "## Test plan\n| AC | Test | Kind |\n|---|---|---|\n| AC1 | tests/a.py::t | unit |\n| AC2 | tests/b.py::t |\n"
+        self.assertEqual(sdlc.parse_test_plan(plan), {"AC1": "tests/a.py::t", "AC2": "tests/b.py::t"})
+
+    def test_placeholder_cells_are_not_tests(self):
+        rows = "".join(f"| AC{i} | {c} |\n" for i, c in enumerate(["TBD", "todo", "n/a", "none", "-", "later"], 1))
+        self.assertEqual(sdlc.parse_test_plan("## Test plan\n" + rows), {})
+
+    def test_backticked_class_only_test_cell_is_mapped(self):
+        self.assertEqual(sdlc.parse_test_plan("## Test plan\n| AC1 | `ParseTest` |\n"), {"AC1": "`ParseTest`"})
+
+    def test_first_mapped_row_wins(self):
+        plan = "## Test plan\n| AC1 | TBD |\n| AC1 | tests/a.py::first |\n| AC1 | tests/b.py::second |\n"
+        self.assertEqual(sdlc.parse_test_plan(plan), {"AC1": "tests/a.py::first"})
+
+    def test_changes_backticks_and_new_suffix(self):
+        plan = ("## Changes\n| File | Change |\n|---|---|\n| `a/b.py`, `c.py` | x |\n"
+                "| tests/test_new.py (new) | y |\n| ./d.py | z |\n")
+        self.assertEqual(sdlc.parse_changes(plan), ["a/b.py", "c.py", "tests/test_new.py", "d.py"])
+
+    def test_prefix_needs_two_segments_and_no_globs(self):
+        match = sdlc.plan_row_for
+        self.assertEqual(match("plugins/x/y.py", ["plugins/x/"]), "plugins/x/")
+        self.assertIsNone(match("plugins/x/y.py", ["plugins/"]))
+        self.assertIsNone(match("plugins/x/y.py", ["plugins/x"]))
+        self.assertIsNone(match("plugins/x/y.py", ["plugins/*", "*"]))
+        self.assertEqual(match("a.py", ["a.py"]), "a.py")
+
+    def test_missing_changes_makes_all_unplanned(self):
+        tokens = sdlc.parse_changes("## Steps\n1. go\n")
+        self.assertEqual(tokens, [])
+        self.assertIsNone(sdlc.plan_row_for("app.py", tokens))
+
+    def test_zero_acs_is_a_gap(self):
+        self.assertEqual(sdlc.parse_acs("# Spec\n## Acceptance criteria\nprose only\n"), [])
+
+
+class GenerateTest(Feature):
+    def test_cmd_new_sets_flag(self):
+        self.assertIs(self.run_state()["conformance"], True)
+
+    def test_writes_tables_and_stores_head_and_gaps(self):
+        self.commit(**{"app.py": "x = 2\n", "other.py": "y = 1\n"})
+        out = self.run_conformance().stdout
+        head = sh(self.repo, "git", "rev-parse", "HEAD").stdout.strip()
+        md = self.md()
+        self.assertIn("| AC1 | `tests/test_app.py::test_y` |", md)
+        self.assertIn("| app.py | app.py |", md)
+        self.assertIn("| other.py | none |", md)
+        self.assertIn("- unplanned: other.py", md.split("## Gaps")[1])
+        self.assertIn(head[:8], md)
+        self.assertEqual(self.run_state()["conformance_run"], {"head": head, "gaps": ["unplanned: other.py"]})
+        self.assertIn("unplanned: other.py", out)
+
+    def test_clean_run_says_none(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        self.run_conformance()
+        self.assertEqual(self.md().split("## Gaps")[1].strip(), "None")
+        self.assertEqual(self.run_state()["conformance_run"]["gaps"], [])
+
+    def test_unmapped_ac_is_a_gap(self):
+        (self.d / "plan.md").write_text(PLAN.replace("| AC2 | tests/test_app.py::test_z | unit |\n", ""))
+        self.commit(**{"app.py": "x = 2\n"})
+        self.run_conformance()
+        self.assertIn("- AC2: no mapped test", self.md())
+
+    def test_deleted_and_renamed_files_listed(self):
+        sh(self.repo, "git", "mv", "app.py", "renamed.py")
+        sh(self.repo, "git", "commit", "-qm", "rename")
+        self.run_conformance()
+        md = self.md()
+        self.assertIn("| app.py | app.py |", md)
+        self.assertIn("| renamed.py | none |", md)
+
+    def test_no_base_ref_refuses(self):
+        state = sdlc.load(self.d / "state.json")
+        state["base"] = "nope"
+        sdlc.save(state)
+        r = self.run_conformance(check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("base", r.stderr)
+        self.assertFalse((self.d / "conformance.md").exists())
+
+    def test_failed_diff_refuses(self):
+        real = sdlc.git
+        with mock.patch.object(sdlc, "git", lambda r, *a, **k: None if "diff" in a else real(r, *a, **k)):
+            with self.assertRaises(sdlc.ConformanceError):
+                self.analyze()
+
+
+class AcceptTest(Feature):
+    def setUp(self):
+        super().setUp()
+        self.commit(**{"app.py": "x = 2\n", "a.py": "1\n", "b.py": "1\n"})
+
+    def test_empty_words_refused(self):
+        for words in ("", "   "):
+            r = self.run_conformance("--accept", words, check=False)
+            self.assertNotEqual(r.returncode, 0, words)
+        self.assertNotIn("deviations", self.run_state())
+
+    def test_covers_only_current_unplanned_and_prints_them(self):
+        r = self.run_conformance("--accept", "ok by me")
+        self.assertIn("a.py", r.stdout)
+        self.assertIn("b.py", r.stdout)
+        self.assertEqual(self.run_state()["deviations"], [{"files": ["a.py", "b.py"], "note": "ok by me"}])
+        self.commit(**{"c.py": "1\n"})
+        self.run_conformance()
+        self.assertEqual(self.run_state()["conformance_run"]["gaps"], ["unplanned: c.py"])
+
+    def test_words_never_reach_markdown_or_history(self):
+        sentinel = "SENTINEL-words-9f3a"
+        self.run_conformance("--accept", sentinel)
+        state = self.run_state()
+        self.assertIn(sentinel, json.dumps(state["deviations"]))
+        self.assertEqual(state["history"][-1]["event"], "accepted 2 files")
+        self.assertNotIn(sentinel, json.dumps(state["history"]))
+        self.assertNotIn(sentinel, self.md())
+        self.assertNotIn(str(self.repo), self.md())
+        self.assertIn("accepted by user", self.md())
+
+    def test_unmapped_ac_cannot_be_accepted(self):
+        (self.d / "plan.md").write_text(PLAN.replace("| AC2 | tests/test_app.py::test_z | unit |\n", ""))
+        self.run_conformance("--accept", "fine")
+        self.assertEqual(self.run_state()["conformance_run"]["gaps"], ["AC2: no mapped test"])
+
+    def test_regenerates_file(self):
+        self.run_conformance()
+        self.assertIn("- unplanned: a.py", self.md())
+        self.run_conformance("--accept", "fine")
+        self.assertEqual(self.md().split("## Gaps")[1].strip(), "None")
+        self.assertIn("| a.py | accepted by user |", self.md())
+
+    def test_nothing_to_accept(self):
+        self.run_conformance("--accept", "fine")
+        r = self.run_conformance("--accept", "again", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("nothing to accept", r.stderr)
 
 
 class FixtureTest(Repo):
