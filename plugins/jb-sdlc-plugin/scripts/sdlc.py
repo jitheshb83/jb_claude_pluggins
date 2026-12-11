@@ -27,6 +27,22 @@ PHASES = ["spec", "plan", "build", "review", "ship"]
 ARTIFACT = {"spec": "spec.md", "plan": "plan.md", "review": "review.md"}
 TRACKS = ("lite", "full")  # lite: ACs live in plan.md, no separate spec gate
 BASE_BRANCHES = {"main", "master"}
+
+
+def _r(agent: str, model: str, effort: str, max_turns: int) -> dict:
+    return {"agent": agent, "model": model, "effort": effort, "max_turns": max_turns}
+
+
+# Aliases only. Opus is reserved for the full-track judge, at medium effort.
+# The lite routes of scout, builder and reviewer must equal their agents' frontmatter.
+ROUTES = {
+    "scout": {t: _r("sdlc-scout", "haiku", "low", 30) for t in TRACKS},
+    "builder": {t: _r("sdlc-builder", "sonnet", "medium", 120) for t in TRACKS},
+    "reviewer": {t: _r("sdlc-reviewer", "sonnet", "high", 40) for t in TRACKS},
+    "seat": {"lite": _r("sdlc-reviewer", "sonnet", "medium", 40), "full": _r("sdlc-reviewer", "sonnet", "high", 40)},
+    "judge": {"lite": _r("sdlc-reviewer", "sonnet", "high", 40), "full": _r("sdlc-reviewer", "opus", "medium", 40)},
+    "conformance": {t: _r("sdlc-reviewer", "sonnet", "medium", 40) for t in TRACKS},
+}
 SDLC_DIR = Path("docs") / "sdlc"
 
 
@@ -1108,6 +1124,15 @@ def cmd_vault(a) -> None:
                 print(f.read_text().rstrip())
 
 
+def cmd_route(a) -> None:
+    track = a.track
+    if not track:
+        root = repo_root(Path.cwd())
+        s = active_feature(root) if root else None
+        track = (s or {}).get("track")
+    print(json.dumps(ROUTES[a.role][track or "lite"]))
+
+
 def cmd_check_branch(a) -> None:
     root = _root_or_die()
     s = active_feature(root)
@@ -1154,10 +1179,14 @@ def main(argv: list[str] | None = None) -> None:
     vn.add_argument("text")
     vs.add_parser("log", help="append an event to the local activity ledger").add_argument("event")
     vs.add_parser("show", help="print the vault notes")
+    rt = sub.add_parser("route", help="print {agent, model, effort, max_turns} for a role")
+    rt.add_argument("role", choices=list(ROUTES))
+    rt.add_argument("--track", choices=TRACKS, help="default: the active feature's track, else lite")
     a = p.parse_args(argv)
     {"new": cmd_new, "status": cmd_status, "approve": cmd_approve,
      "reopen": cmd_reopen, "track": cmd_track, "revert-drift": cmd_revert_drift, "abandon": cmd_abandon,
-     "check-diagrams": cmd_check_diagrams, "check-branch": cmd_check_branch, "vault": cmd_vault}[a.cmd](a)
+     "check-diagrams": cmd_check_diagrams, "check-branch": cmd_check_branch, "vault": cmd_vault,
+     "route": cmd_route}[a.cmd](a)
 
 
 if __name__ == "__main__":

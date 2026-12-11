@@ -76,5 +76,41 @@ class VaultTest(Repo):
             self.assertIn("sdlc.py vault", r.stderr)
 
 
+class RouteTest(Repo):
+    def route(self, *args):
+        return json.loads(cli(self.repo, "route", *args).stdout)
+
+    def test_route_by_track(self):
+        self.assertEqual(self.route("judge", "--track", "full"),
+                         {"agent": "sdlc-reviewer", "model": "opus", "effort": "medium", "max_turns": 40})
+        self.assertEqual(self.route("judge", "--track", "lite")["model"], "sonnet")
+        self.assertEqual(self.route("scout")["model"], "haiku")
+        cli(self.repo, "new", "Big", "--track", "full")
+        self.assertEqual(self.route("judge")["model"], "opus")
+        self.assertNotEqual(cli(self.repo, "route", "wizard", check=False).returncode, 0)
+
+    def test_opus_only_full_judge_medium(self):
+        for role, tracks in sdlc.ROUTES.items():
+            self.assertEqual(set(tracks), set(sdlc.TRACKS), role)
+            for track, r in tracks.items():
+                self.assertEqual(r["model"] == "opus", (role, track) == ("judge", "full"), (role, track))
+                if r["model"] == "opus":
+                    self.assertEqual(r["effort"], "medium")
+        self.assertTrue({"scout", "builder", "reviewer", "seat", "judge", "conformance"} <= set(sdlc.ROUTES))
+
+    def test_aliases_only(self):
+        for role, tracks in sdlc.ROUTES.items():
+            for r in tracks.values():
+                self.assertIn(r["model"], ("haiku", "sonnet", "opus"), role)
+
+    def test_frontmatter_matches_routes(self):
+        for role in ("scout", "builder", "reviewer"):
+            text = (PLUGIN / "agents" / f"sdlc-{role}.md").read_text().split("---")[1]
+            fm = dict(ln.split(": ", 1) for ln in text.strip().splitlines() if ": " in ln)
+            r = sdlc.ROUTES[role]["lite"]
+            self.assertEqual((fm["name"], fm["model"], fm["effort"], int(fm["maxTurns"])),
+                             (r["agent"], r["model"], r["effort"], r["max_turns"]), role)
+
+
 if __name__ == "__main__":
     unittest.main()
