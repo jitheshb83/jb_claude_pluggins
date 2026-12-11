@@ -13,9 +13,9 @@ The workflow has five gated phases, one skill each. This skill decides the
 | Phase | Skill | Runs on | Produces | Gate |
 |---|---|---|---|---|
 | spec (full only) | `sdlc-spec` | session model; `sdlc-scout` (model/effort per `sdlc.py route scout`) to locate code | `spec.md` | **User** approves |
-| plan | `sdlc-plan` | session model at `effort: high`; `sdlc-scout` (model/effort per `sdlc.py route scout`) | `plan.md` | **User** approves |
+| plan | `sdlc-plan` | session model at `effort: high`; `sdlc-scout` (model/effort per `sdlc.py route scout`); plan council (`sdlc-seat` + `sdlc-judge`) | `plan.md`, `council-plan.md` | Council verdict, then **user** approves |
 | build | `sdlc-build` | `sdlc-builder` (model/effort per `sdlc.py route builder`), isolated context | code, tests, commits | Tests green, evidence recorded |
-| review | `sdlc-review` | `sdlc-reviewer` (model/effort per `sdlc.py route reviewer`), plus `code-review` on the full track | `review.md` | `Verdict: PASS` |
+| review | `sdlc-review` | code council: `sdlc-seat` per lens + `sdlc-judge` (per `sdlc.py route seat`/`judge`), plus `code-review` on the full track | `review.md`, `council-review.md` | Council verdict at HEAD, `Verdict: PASS` |
 | ship | `sdlc-ship` | session model at `effort: low` | local commit + `pr.md` | **User** confirms each push and PR; the SDLC never merges |
 
 ## 1. Size the task first: this is the biggest cost lever
@@ -23,8 +23,8 @@ The workflow has five gated phases, one skill each. This skill decides the
 | Track | Use when | Ceremony |
 |---|---|---|
 | **quick** | One file, an obvious change and no behaviour ambiguity: a typo, a config value, a rename, a dependency bump. | No SDLC files, but **still a plan and an approval**. State the change in 2–4 lines (file, edit, how it will be verified, with evidence for anything claimed about current code) and get an explicit yes. Then do it, run the tests, and commit locally on a fresh branch. |
-| **lite** (default) | A clear request: about 5 files or fewer, no new dependency, no schema or data migration, no auth, token or money-math change. | One `plan.md` holding the acceptance criteria, one user approval, one build and a single reviewer pass. |
-| **full** | Any one of: ambiguous requirements, a new module or subsystem, a schema or data migration, auth/tokens/MCP tool exposure, **money, loan or amortization calculations**, packaging/codesigning, cross-repo work, or more than about 5 files. | Separate spec and plan approvals, a reviewer pass plus `code-review` (high), and `security-review` when relevant. |
+| **lite** (default) | A clear request: about 5 files or fewer, no new dependency, no schema or data migration, no auth, token or money-math change. | One `plan.md` holding the acceptance criteria, one user approval, one build, and 2-seat councils on the plan and the code. |
+| **full** | Any one of: ambiguous requirements, a new module or subsystem, a schema or data migration, auth/tokens/MCP tool exposure, **money, loan or amortization calculations**, packaging/codesigning, cross-repo work, or more than about 5 files. | Separate spec and plan approvals, 4-seat councils on the plan and the code (Opus judge at medium), `code-review` (high), and `security-review` when relevant. |
 
 State the track and one line of reasoning in one sentence. If the user
 disagrees, switch. If a lite task grows mid-flight, escalate with
@@ -47,6 +47,9 @@ feature that has none.
 The main session coordinates. Phase work that a subagent can do goes to one.
 - Before each spawn, run `$SDLC route <scout|builder|reviewer|seat|judge|conformance>`
   and pass its `model` and `effort` to the Agent call. Don't hard-code models.
+- Before the plan and review gates, run the council (`references/council.md`):
+  seats in parallel, anonymised as A–D, a judge unless all are clean, then
+  `$SDLC council record <plan|review>`. It needs the seat runs in the ledger.
 - Record findings and decisions with `$SDLC vault note <context|decisions|progress> "<one line>"`.
   The gate refuses direct edits to `vault/`. `$SDLC vault show` reloads it after `/clear`.
   Notes hold metadata only: never balances, transactions, loan or employer figures, prompts or outputs.
@@ -147,7 +150,7 @@ to be worth it. Sequential stays the default.
 |---|---|---|
 | spec / plan | One `sdlc-scout` per code area, spawned in one message | The feature spans separate areas (backend + app, plugin + MCP server) |
 | build | One `sdlc-builder` per plan lane, each in its own worktree, then merged | The plan defines disjoint lanes; at most 3 |
-| review | `sdlc-reviewer` alongside `code-review` / `security-review` | Always: they're independent |
+| plan / review councils | All `sdlc-seat` agents in one message; on review, alongside `code-review` / `security-review` | Always: seats are independent; the judge waits for them |
 | review fixes | One builder per lane of fixes | The fixes fall in disjoint files |
 
 To make parallel spawns actually concurrent, issue them **in a single

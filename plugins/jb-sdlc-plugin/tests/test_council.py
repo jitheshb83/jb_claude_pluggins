@@ -48,6 +48,17 @@ class FormatTest(unittest.TestCase):
             self.assertIn("references/council.md", (PLUGIN / "agents" / f"{name}.md").read_text())
 
 
+class DocsTest(unittest.TestCase):
+    def test_skills_and_readme_describe_the_council(self):
+        for skill in ("sdlc-plan", "sdlc-review"):
+            self.assertIn("council record", (PLUGIN / "skills" / skill / "SKILL.md").read_text(), skill)
+        self.assertNotIn("sdlc-reviewer", (PLUGIN / "skills" / "sdlc-review" / "SKILL.md").read_text())
+        readme = (PLUGIN / "README.md").read_text()
+        self.assertIn("## Council and judge", readme)
+        for needle in ("`sdlc-seat` agent", "`sdlc-judge` agent", "ESCALATED", "council diff"):
+            self.assertIn(needle, readme)
+
+
 TABLE = "| # | severity | ref | finding |\n|---|---|---|---|\n"
 CITED = ("important", "app.py:1", "x is never reset")
 

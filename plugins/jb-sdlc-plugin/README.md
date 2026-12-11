@@ -24,8 +24,8 @@ flowchart TD
     Z -- full --> SP["spec"]:::core
     SP -- "you approve" --> PL
     Q -- "you approve" --> QD["change, test,<br/>local commit"]:::local
-    PL -- "you approve" --> B["build, test-first<br/>sdlc-builder"]:::core
-    B -- "evidence recorded" --> RV{"review<br/>sdlc-reviewer"}:::gate
+    PL -- "council, then you approve" --> B["build, test-first<br/>sdlc-builder"]:::core
+    B -- "evidence recorded" --> RV{"review<br/>code council"}:::gate
     RV -- "FAIL: you approve fixes" --> B
     RV -- "Verdict: PASS" --> SH["ship: version, pr.md,<br/>local commit"]:::local
     SH -- "you confirm each prompt" --> PUB(["push + PR"]):::actor
@@ -74,13 +74,15 @@ drifts from the lite-track route.
 |---|---|---|
 | `sdlc` skill | session model | Orchestrator. Sizes the task (quick / lite / full), routes to the next phase and applies the cost rules. |
 | `sdlc-spec` skill | session, `medium` | Writes the one-page spec with testable ACs (full track only). |
-| `sdlc-plan` skill | session, **`high`** | Writes the plan: files, steps, AC→test map, verification commands. |
+| `sdlc-plan` skill | session, **`high`** | Writes the plan: files, steps, AC→test map, verification commands. Runs the plan council before your approval. |
 | `sdlc-build` skill | thin coordinator | Delegates to `sdlc-builder`, handles BLOCKED decisions with you, spot-checks the result and records evidence. |
-| `sdlc-review` skill | thin coordinator | Runs `sdlc-reviewer` on every track, plus `code-review` (high) on the full track and `security-review` when relevant. |
+| `sdlc-review` skill | thin coordinator | Runs the code council on every track, plus `code-review` (high) on the full track and `security-review` when relevant, both fed to the judge. |
 | `sdlc-ship` skill | session, `low` | Branch check, version bump, `pr.md`, a final **local** commit, then the push and PR commands, which Claude runs only if you confirm each one. |
 | `sdlc-scout` agent | **haiku**, `low`, 30 turns, no CLAUDE.md | Read-only code locator, used instead of the built-in Explore (which runs on Opus). |
 | `sdlc-builder` agent | **sonnet**, `medium` (`high` on full track), 120 turns | Test-first implementation in an isolated context. |
-| `sdlc-reviewer` agent | **sonnet**, `high`, 40 turns | Fresh-context review against the ACs and plan, tests and private-data leaks. |
+| `sdlc-reviewer` agent | **sonnet**, `high`, 40 turns | Fresh-context review against the ACs and plan, tests and private-data leaks. The review phase now uses the council instead. |
+| `sdlc-seat` agent | **sonnet**, `medium` (`high` on full track), 40 turns | Read-only council seat: one lens, a cited findings table and `Seat verdict: APPROVE\|REVISE`. |
+| `sdlc-judge` agent | **sonnet**, `high` (**opus**, `medium` on full track), 20 turns | Reconciles anonymised seats into a cited must-fix list and `Judge verdict: APPROVE\|REVISE`; drops uncited findings. |
 | `hooks/route.py` | UserPromptSubmit | Adds one context line pointing development prompts at `sdlc`, and announces the active feature and phase. |
 | `hooks/lean.py` | PostToolUse | Flags output-token waste as it's written: comment-heavy edits, comments that narrate code, commented-out code, and whole-file Writes that changed only a little. It sends a one-line hint back and never blocks. |
 | `hooks/session.py` | SessionStart | Routes this session's git through `githooks/` (via `CLAUDE_ENV_FILE`; no repo or global config changes). |
@@ -88,7 +90,8 @@ drifts from the lite-track route.
 | `hooks/drift.py` | PostToolUse (Bash) | Checks results, not command text: reports code files changed since the feature started while the plan is unapproved. |
 | `hooks/gate.py` | PreToolUse | Thin early warning: patterns rather than a shell parser. Edit/Write to code before plan approval, to `state.json` and to the vault are refused. An Agent spawn asks you once the feature's budget is spent. In Bash a plain `git commit`, feature-branch `git push` (both also as `git -C <dir> …`), `gh pr create|new` or `gh release create|new` asks you to confirm; it refuses other forms of the push and the creations, `gh pr merge`, `gh release delete|delete-asset|edit|upload`, `gh api` writes to PRs, merges and releases, switching the hooks off (`--no-verify`, `core.hooksPath`, `CLAUDECODE`/`SDLC_*`/`GIT_CONFIG_*`), `git commit` on a stale branch or before approval, and a commit with unquoted words the shell may expand. A non-plain commit (chained or wrapped) that passes those checks is not refused: it runs without the prompt. |
 | `hooks/ledger.py` | SubagentStop, Stop | Appends one metadata-only usage record per agent run, and one per coordinator turn, to the local activity ledger. Never blocks. |
-| `scripts/sdlc.py` | stdlib CLI | `new`, `track`, `status`, `approve`, `reopen`, `revert-drift`, `abandon`, `check-diagrams`, `check-branch`, `route`, `vault`. |
+| `scripts/sdlc.py` | stdlib CLI | `new`, `track`, `status`, `approve`, `reopen`, `revert-drift`, `abandon`, `check-diagrams`, `check-branch`, `route`, `vault`, `council`. |
+| `references/council.md` | — | Council lenses, the seat and judge blocks and the round-file template. |
 | `references/diagrams.md` | — | Mermaid house style (muted, semantic palette that works in light and dark themes) and templates: user flow, change map, sequence, lanes, state, ER. |
 
 ## Cost model
@@ -197,7 +200,8 @@ file re-opens its gate and every gate after it.
   is input + output + cache-write, without cache reads, and is what
   `budget_tokens` is compared against. `status` shows both.
 - **Routing.** `sdlc.py route <role> [--track]` prints `{agent, model, effort,
-  max_turns}` from the `ROUTES` table in `sdlc.py`. Models are aliases only.
+  max_turns}` (plus `lenses` for `seat`) from the `ROUTES` table in `sdlc.py`.
+  Models are aliases only.
   Only the full-track judge runs on `opus`, at `medium` effort.
 - **Config.** `~/.claude/sdlc.json` (or the path in `SDLC_CONFIG`) is
   optional. A `price_per_mtok` key prices every model id that contains it
@@ -219,6 +223,61 @@ file re-opens its gate and every gate after it.
   contain balances, transactions, loan or employer figures, prompts or
   outputs. The gate refuses edit tools on vault and ledger files; Bash is
   not gated, since deliberate evasion is outside the threat model.
+
+## Council and judge
+
+Before you see a plan, and before the review gate, a council reviews it. Read-only
+`sdlc-seat` agents run in parallel, one per lens; an `sdlc-judge` reconciles
+them when they disagree. Lenses, blocks and the round template are in
+`references/council.md`.
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "ui-sans-serif, system-ui", "lineColor": "#64748B"}}}%%
+flowchart LR
+    C(["plan.md or code ready"]):::actor --> S["seats A-D in parallel"]:::core
+    S --> U{"all APPROVE,<br/>nothing important?"}:::gate
+    U -- yes --> R["council record"]:::local
+    U -- no --> J["judge sees A-D only"]:::core
+    J -- APPROVE --> R
+    J -- "REVISE, round < 3" --> F["fix, council diff"]:::core
+    F --> S
+    J -- "REVISE at round 3" --> E["ESCALATED"]:::gate
+    R --> H(["you approve"]):::actor
+    E --> H
+    classDef actor fill:#FFE4E6,stroke:#E11D48,color:#881337,stroke-width:2px
+    classDef core fill:#DBEAFE,stroke:#2563EB,color:#1E3A8A
+    classDef gate fill:#FEF3C7,stroke:#D97706,color:#78350F,stroke-width:2px
+    classDef local fill:#DCFCE7,stroke:#16A34A,color:#14532D
+```
+
+| Option | Lite | Full |
+|---|---|---|
+| Seats (`sdlc.py route seat` → `lenses`) | 2: correctness, security/privacy | 4: adds tests/QA, simplicity/cost |
+| Seat model | sonnet, `medium` | sonnet, `high` |
+| Judge model (`route judge`) | sonnet, `high` | opus, `medium` |
+| Extra judge inputs | — | `code-review`, `security-review` findings (review only) |
+
+- **Use.** The `sdlc-plan` and `sdlc-review` skills run it. Each round is
+  appended to `docs/sdlc/<feature>/council-<plan|review>.md`, then
+  `sdlc.py council record <plan|review>` checks it and stores the verdict in
+  `state.json`.
+- **What `council record` refuses:** an important finding or must-fix item
+  without a `path:line` or `command` (unless the judge dropped it), fewer
+  seats than the track's lenses, no judge when a seat said REVISE or raised
+  an important finding, a round above 3, or a ledger without that many
+  `sdlc-seat` runs (plus an `sdlc-judge` run when judged) since plan.md or
+  the code last changed. An empty ledger means the ledger hooks aren't active.
+- **Verdict** is derived, never passed in: the judge's, or APPROVE when no
+  judge was needed. `approve plan` needs APPROVE or ESCALATED for the current
+  plan.md sha; `approve review` for HEAD, and commits under `docs/sdlc/`
+  keep it valid. Features created before 0.5.0 keep their old gates.
+- **Delta rounds.** `council diff plan` diffs plan.md against the snapshot
+  from the last recorded round (kept in the local ledger dir), and
+  `council diff review` prints `git diff <recorded head>..HEAD`. Rounds 2 and 3
+  brief the seats with only that diff and the open must-fix list.
+- **Escalation.** A judge REVISE at round 3 records `ESCALATED`. You get the
+  open must-fix list and decide: fix it outside the council, accept it with
+  `approve ... --note "<your words>"` (required), or abandon.
 
 ## Rules the kit enforces
 
