@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 PHASES = ["spec", "plan", "build", "review", "ship"]
@@ -586,6 +587,79 @@ def vault_note(state: dict, kind: str, text: str) -> Path:
     return f
 
 
+TOKEN_KEYS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+PRICE_KEYS = dict(zip(TOKEN_KEYS, ("input", "output", "cache_creation", "cache_read")))
+ALIASES = ("haiku", "sonnet", "opus")
+
+
+def load_config() -> dict:
+    """User settings (prices, budgets) from SDLC_CONFIG or ~/.claude/sdlc.json; {} if absent or invalid."""
+    p = Path(os.environ.get("SDLC_CONFIG") or Path.home() / ".claude" / "sdlc.json")
+    try:
+        c = json.loads(p.read_text(), parse_float=Decimal)
+    except (OSError, ValueError):
+        return {}
+    return c if isinstance(c, dict) else {}
+
+
+def cost_usd(messages: list[dict], prices: dict) -> Decimal | None:
+    """Sum of tokens x price_per_mtok of each message's alias; None when any price is unknown."""
+    total = Decimal(0)
+    for m in messages or [None]:
+        model = str((m or {}).get("model") or "")
+        rate = (prices or {}).get(next((a for a in ALIASES if a in model), ""))
+        use = (m or {}).get("usage")
+        if not isinstance(rate, dict) or not isinstance(use, dict):
+            return None
+        for k, pk in PRICE_KEYS.items():
+            n = use.get(k) or 0
+            if n and not isinstance(rate.get(pk), (int, Decimal)):
+                return None
+            total += Decimal(n) * Decimal(rate.get(pk) or 0) / 1_000_000
+    return total.quantize(Decimal("0.000001"))
+
+
+def ledger_records(root: Path, state: dict) -> list[dict]:
+    d = ledger_dir(root, state)
+    f = d / "activity.jsonl" if d else None
+    out = []
+    for ln in (f.read_text().splitlines() if f and f.exists() else []):
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(r, dict) and r.get("kind") in ("agent", "coordinator"):
+            out.append(r)
+    return out
+
+
+def _sum(records: list[dict]) -> dict:
+    acc: dict = {"runs": len(records), "tokens": 0, **{k: 0 for k in TOKEN_KEYS}, "cost_usd": None}
+    for r in records:
+        for k in TOKEN_KEYS:
+            n = r.get(k) if isinstance(r.get(k), int) else 0
+            acc[k] += n
+            acc["tokens"] += n
+        try:
+            if r.get("cost_usd") is not None:
+                acc["cost_usd"] = (acc["cost_usd"] or Decimal(0)) + Decimal(str(r["cost_usd"]))
+        except ArithmeticError:
+            pass
+    acc["cost_usd"] = None if acc["cost_usd"] is None else str(acc["cost_usd"])
+    return acc
+
+
+def ledger_totals(root: Path, state: dict) -> dict:
+    recs = ledger_records(root, state)
+    out = {"total": _sum(recs)}
+    for key in ("phase", "agent"):
+        groups: dict[str, list] = {}
+        for r in recs:
+            groups.setdefault(str(r.get(key)), []).append(r)
+        out[f"by_{key}"] = {g: _sum(rs) for g, rs in groups.items()}
+    return out
+
+
 def rationale(state: dict) -> str | None:
     for h in state.get("history", []):
         if str(h.get("event", "")).startswith(RATIONALE):
@@ -1117,6 +1191,8 @@ def cmd_vault(a) -> None:
     elif a.action == "log":
         append_activity(root, s, {"ts": now(), "kind": "event", "phase": phase(s),
                                   "event": " ".join(a.event.split())[:200]})
+    elif a.action == "cost":
+        print(json.dumps(ledger_totals(root, s), indent=1))
     else:
         for kind in VAULT_FILES:
             f = s["_dir"] / "vault" / f"{kind}.md"
@@ -1179,6 +1255,7 @@ def main(argv: list[str] | None = None) -> None:
     vn.add_argument("text")
     vs.add_parser("log", help="append an event to the local activity ledger").add_argument("event")
     vs.add_parser("show", help="print the vault notes")
+    vs.add_parser("cost", help="ledger totals: overall, per phase and per agent")
     rt = sub.add_parser("route", help="print {agent, model, effort, max_turns} for a role")
     rt.add_argument("role", choices=list(ROUTES))
     rt.add_argument("--track", choices=TRACKS, help="default: the active feature's track, else lite")

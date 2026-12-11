@@ -1,5 +1,5 @@
 {
-  "description": "jb-sdlc-plugin: session git hooks (no unconfirmed push, no unapproved commits); route development prompts; flag output-token waste and unapproved code changes; gate commits, publish commands and code edits.",
+  "description": "jb-sdlc-plugin: session git hooks (no unconfirmed push, no unapproved commits); route development prompts; flag output-token waste and unapproved code changes; gate commits, publish commands and code edits; record agent activity and token usage in a local ledger.",
   "hooks": {
     "SessionStart": [
       {
@@ -53,6 +53,28 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/drift.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/ledger.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/ledger.py\"",
             "timeout": 10
           }
         ]

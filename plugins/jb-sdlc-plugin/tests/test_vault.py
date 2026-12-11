@@ -1,10 +1,12 @@
 """Vault, ledger, routing and budget tests. Transcripts here are synthetic fixtures."""
 import json
 import shutil
+import subprocess
 import sys
 import unittest
+from pathlib import Path
 
-from test_sdlc import CLI, PLUGIN, Repo, cli, gate, sh
+from test_sdlc import CLI, ENV, PLUGIN, Repo, cli, gate, sh
 
 sys.path.insert(0, str(PLUGIN / "scripts"))
 import sdlc  # noqa: E402
@@ -110,6 +112,124 @@ class RouteTest(Repo):
             r = sdlc.ROUTES[role]["lite"]
             self.assertEqual((fm["name"], fm["model"], fm["effort"], int(fm["maxTurns"])),
                              (r["agent"], r["model"], r["effort"], r["max_turns"]), role)
+
+
+LEDGER = PLUGIN / "hooks" / "ledger.py"
+BEFORE, AFTER = "2000-01-01T00:00:00Z", "2999-01-01T00:00:"
+
+
+def usage(i, o, cw=0, cr=0):
+    return {"input_tokens": i, "output_tokens": o, "cache_creation_input_tokens": cw, "cache_read_input_tokens": cr}
+
+
+def turn(mid, use=None, ts=AFTER + "00Z", model="claude-haiku-test", side=False, text="SECRET-TEXT"):
+    msg = {"id": mid, "model": model, "role": "assistant", "content": [{"type": "text", "text": text}]}
+    if use is not None:
+        msg["usage"] = use
+    return {"type": "assistant", "timestamp": ts, "isSidechain": side, "message": msg}
+
+
+class LedgerTest(Repo):
+    def setUp(self):
+        super().setUp()
+        cli(self.repo, "new", "Thing")
+        self.d = self.feature_dir()
+        self.activity = self.repo / ".git" / "sdlc-vault" / self.d.name / "activity.jsonl"
+        self.config = Path(self.tmp.name) / "sdlc.json"
+        self.env = {**ENV, "SDLC_CONFIG": str(self.config)}
+
+    def transcript(self, name, lines, mode="w"):
+        p = Path(self.tmp.name) / name
+        with p.open(mode) as f:
+            f.writelines(json.dumps(ln) + "\n" for ln in lines)
+        return p
+
+    def hook(self, event, cwd=None):
+        event = {"session_id": "s1", "cwd": str(cwd or self.repo), **event}
+        return subprocess.run([sys.executable, str(LEDGER)], input=json.dumps(event), env=self.env,
+                              capture_output=True, text=True)
+
+    def subagent(self, lines, agent="sdlc-scout", **extra):
+        p = self.transcript(f"{agent}.jsonl", lines)
+        r = self.hook({"hook_event_name": "SubagentStop", "agent_type": agent,
+                       "agent_transcript_path": str(p), **extra})
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def records(self):
+        return [json.loads(ln) for ln in self.activity.read_text().splitlines()] if self.activity.exists() else []
+
+    def test_subagent_record_dedups_by_message_id(self):
+        self.subagent([{"type": "user", "timestamp": AFTER + "00Z", "message": {"content": "go"}},
+                       *[turn("m1", usage(10, 5, 100, 1000)) for _ in range(3)],
+                       *[turn("m2", usage(1, 2, 0, 50), ts=AFTER + "30Z") for _ in range(2)]])
+        [rec] = self.records()
+        self.assertEqual({k: rec[k] for k in ("kind", "agent", "phase", "model", "duration_s", "status")},
+                         {"kind": "agent", "agent": "sdlc-scout", "phase": "plan", "model": "claude-haiku-test",
+                          "duration_s": 30, "status": "ok"})
+        self.assertEqual([rec[k] for k in sdlc.TOKEN_KEYS], [11, 7, 100, 1050])
+
+    def test_missing_usage_is_null(self):
+        self.subagent([turn("m1"), turn("m2")])
+        [rec] = self.records()
+        self.assertEqual([rec[k] for k in (*sdlc.TOKEN_KEYS, "cost_usd")], [None] * 5)
+
+    def test_prompt_text_never_stored(self):
+        self.subagent([turn("m1", usage(1, 1))], prompt="SECRET-PROMPT", last_assistant_message="SECRET-OUT")
+        raw = self.activity.read_text()
+        for secret in ("SECRET-PROMPT", "SECRET-OUT", "SECRET-TEXT"):
+            self.assertNotIn(secret, raw)
+        self.assertEqual(set(self.records()[0]), set(ledger_keys()))
+
+    def test_coordinator_delta_uses_mark_and_created(self):
+        main = self.transcript("main.jsonl", [turn("m0", usage(1000, 1000), ts=BEFORE),
+                                              turn("m9", usage(500, 500), side=True),
+                                              turn("m1", usage(10, 1), model="claude-sonnet-test")])
+        stop = {"hook_event_name": "Stop", "transcript_path": str(main)}
+        self.hook(stop)
+        self.hook(stop)
+        self.transcript("main.jsonl", [turn("m1", usage(10, 1)), turn("m2", usage(20, 2), ts=AFTER + "09Z")], "a")
+        self.hook(stop)
+        recs = self.records()
+        self.assertEqual([(r["kind"], r["agent"], r["input_tokens"], r["output_tokens"]) for r in recs],
+                         [("coordinator", "coordinator", 10, 1), ("coordinator", "coordinator", 20, 2)])
+        self.assertEqual(recs[0]["model"], "claude-sonnet-test")
+
+    def test_cost_null_without_prices(self):
+        self.subagent([turn("m1", usage(10, 5))])
+        self.assertIsNone(self.records()[0]["cost_usd"])
+
+    def test_cost_from_prices(self):
+        self.config.write_text(json.dumps({"price_per_mtok": {"haiku": {
+            "input": 1, "output": 5, "cache_creation": 1.25, "cache_read": 0.1}}}))
+        self.subagent([turn("m1", usage(1_000_000, 200_000, 0, 1_000_000))])
+        self.assertEqual(self.records()[0]["cost_usd"], "2.100000")
+        self.subagent([turn("m2", usage(1, 1), model="claude-opus-test")])
+        self.assertIsNone(self.records()[1]["cost_usd"])
+
+    def test_vault_cost_totals(self):
+        self.subagent([turn("m1", usage(10, 5))])
+        self.subagent([turn("m2", usage(20, 5, 0, 100), model="claude-sonnet-test")], agent="sdlc-builder")
+        cli(self.repo, "vault", "log", "note only")
+        out = json.loads(sh(self.repo, sys.executable, str(CLI), "vault", "cost").stdout)
+        self.assertEqual((out["total"]["runs"], out["total"]["tokens"], out["total"]["cost_usd"]), (2, 140, None))
+        self.assertEqual(out["by_agent"]["sdlc-builder"]["tokens"], 125)
+        self.assertEqual(out["by_phase"]["plan"]["runs"], 2)
+
+    def test_no_active_feature_noop(self):
+        other = Path(self.tmp.name) / "other"
+        sh(Path(self.tmp.name), "git", "init", "-q", "-b", "main", str(other))
+        p = self.transcript("x.jsonl", [turn("m1", usage(1, 1))])
+        r = self.hook({"hook_event_name": "SubagentStop", "agent_type": "x", "agent_transcript_path": str(p)}, other)
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+        self.assertFalse((other / ".git" / "sdlc-vault").exists())
+        r = subprocess.run([sys.executable, str(LEDGER)], input="not json", env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0)
+
+
+def ledger_keys():
+    sys.path.insert(0, str(PLUGIN / "hooks"))
+    import ledger
+    return ledger.KEYS
 
 
 if __name__ == "__main__":
