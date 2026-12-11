@@ -89,39 +89,62 @@ Lens: simplicity/cost
 <judge block, when required>
 ```
 
-`council record` refuses when an important row or must-fix item is uncited
-(unless dropped), seats are fewer than the track's lenses, a required judge
-is missing, the round is above 3, or the ledger lacks the `sdlc-seat` runs
-(and the `sdlc-judge` run) since plan.md or the code last changed. Verdict:
-the judge's, else `APPROVE`; a judge `REVISE` at round 3 is `ESCALATED`.
+`council record` refuses when:
 
-It also refuses an unknown `###` heading inside the round, a round number
-used twice, a first round other than round 1, a round below the recorded
-one, after a recorded `REVISE` any round but the next, and after a recorded
-`APPROVE` or `OVERRIDDEN` at round k any round but k or k+1. A refused round
-keeps its number: fix it in place, don't append it as the next round.
-Re-recording the stored round replaces its verdict, so a judge `REVISE` on a
-re-recorded round 3 escalates. A heading may carry trailing text
-(`## Round 2 (delta)`); `Must-fix: none` on the heading line means none.
+- an important row or must-fix item is uncited (unless dropped);
+- seats are fewer than the track's lenses;
+- a required judge is missing;
+- the round is above 3;
+- the ledger lacks the `sdlc-seat` runs (and the `sdlc-judge` run) since
+  plan.md or the code last changed.
 
-Proof counts only `ok` seat and judge runs whose ledger `phase` is the
-council's phase (plan seats run in phase `plan`, code seats in phase
-`review`), and only those after the later of the subject's last change and
-the last recorded round, so round N's runs never prove round N+1.
+Verdict: the judge's, else `APPROVE`; a judge `REVISE` at round 3 is
+`ESCALATED`.
 
-The subject's last change is plan.md's mtime, or the committer date of the
-last commit outside `docs/sdlc/`. Touching plan.md, or amending or rebasing
-code commits, therefore forces a new council round even when the content is
-the same. This is deliberate: cheap to check, and never fails open.
+It also refuses:
 
-Each verdict records the track it was run on. `approve` refuses a verdict
-from the other track, and `sdlc.py track` clears the verdicts and renames each
-`council-<phase>.md` to `council-<phase>.<old track>.<n>.md`, with n the first
-unused number from 1, so earlier archives stay in the PR and the new track's
-council starts at round 1. That also restarts an escalated council, which is
-acceptable: `track full` re-opens every approval and `track lite` needs the
-user's `--note`. Seat runs since plan.md's last change can prove the new
-track's round 1, but it still needs the new track's seat count.
+- an unknown `###` heading inside the round;
+- a round number used twice;
+- a first round other than round 1;
+- a round below the recorded one;
+- after a recorded `REVISE`, any round but the next;
+- after a recorded `APPROVE` or `OVERRIDDEN` at round k, any round but k or
+  k+1.
+
+Round numbering:
+
+- A refused round keeps its number: fix it in place, don't append it as the
+  next round.
+- Re-recording the stored round replaces its verdict, so a judge `REVISE` on
+  a re-recorded round 3 escalates.
+- A heading may carry trailing text (`## Round 2 (delta)`).
+- `Must-fix: none` on the heading line means none.
+
+Proof:
+
+- It counts only `ok` seat and judge runs whose ledger `phase` is the
+  council's phase. Plan seats run in phase `plan`, code seats in phase
+  `review`.
+- It counts only runs after the later of the subject's last change and the
+  last recorded round, so round N's runs never prove round N+1.
+- The subject's last change is plan.md's mtime, or the committer date of the
+  last commit outside `docs/sdlc/`.
+- Touching plan.md, or amending or rebasing code commits, therefore forces a
+  new council round even when the content is the same. This is deliberate:
+  cheap to check, and never fails open.
+
+Tracks:
+
+- Each verdict records the track it was run on. `approve` refuses a verdict
+  from the other track.
+- `sdlc.py track` clears the verdicts and renames each `council-<phase>.md`
+  to `council-<phase>.<old track>.<n>.md`, with n the first unused number
+  from 1. Earlier archives stay in the PR, and the new track's council
+  starts at round 1.
+- That also restarts an escalated council, which is acceptable: `track full`
+  re-opens every approval and `track lite` needs the user's `--note`.
+- Seat runs since plan.md's last change can prove the new track's round 1,
+  but it still needs the new track's seat count.
 
 ## Escalation and override
 

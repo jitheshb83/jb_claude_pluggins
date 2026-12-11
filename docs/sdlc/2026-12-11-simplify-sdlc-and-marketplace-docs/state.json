@@ -1,0 +1,47 @@
+{
+  "title": "Simplify SDLC and marketplace docs",
+  "slug": "simplify-sdlc-and-marketplace-docs",
+  "track": "lite",
+  "branch": "feature/council-round-numbering-must-start-at-1",
+  "base": "main",
+  "created": "2026-12-11T16:21:05+01:00",
+  "approvals": {
+    "plan": {
+      "at": "2026-12-11T16:30:00+01:00",
+      "note": "user: Approve; nits to builder (Recommended)",
+      "sha256": "918d1070d364c6a760191d5b58775a69a9c93fcca58f687ce53cf264e6dc3447"
+    }
+  },
+  "council": true,
+  "history": [
+    {
+      "at": "2026-12-11T16:21:05+01:00",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-11T16:21:05+01:00",
+      "event": "rationale: lite: 4 docs files, no code (`wc -l`: plugins/jb-sdlc-plugin/README.md 430, README.md 62, plugins/jb-sdlc-plugin/references/council.md 140, references/diagrams.md 143); no dependency/schema/auth/money triggers"
+    },
+    {
+      "at": "2026-12-11T16:28:13+01:00",
+      "event": "council plan: REVISE (round 1)"
+    },
+    {
+      "at": "2026-12-11T16:29:43+01:00",
+      "event": "council plan: APPROVE (round 2)"
+    },
+    {
+      "at": "2026-12-11T16:30:00+01:00",
+      "event": "approved plan"
+    }
+  ],
+  "verdicts": {
+    "plan": {
+      "round": 2,
+      "verdict": "APPROVE",
+      "track": "lite",
+      "at": "2026-12-11T16:29:43+01:00",
+      "sha256": "918d1070d364c6a760191d5b58775a69a9c93fcca58f687ce53cf264e6dc3447"
+    }
+  }
+}
