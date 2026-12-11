@@ -89,7 +89,7 @@ class RouteTest(Repo):
 
     def test_route_by_track(self):
         self.assertEqual(self.route("judge", "--track", "full"),
-                         {"agent": "sdlc-reviewer", "model": "opus", "effort": "medium", "max_turns": 40})
+                         {"agent": "sdlc-judge", "model": "opus", "effort": "medium", "max_turns": 20})
         self.assertEqual(self.route("judge", "--track", "lite")["model"], "sonnet")
         self.assertEqual(self.route("scout")["model"], "haiku")
         cli(self.repo, "new", "Big", "--track", "full")
@@ -111,7 +111,7 @@ class RouteTest(Repo):
                 self.assertIn(r["model"], ("haiku", "sonnet", "opus"), role)
 
     def test_frontmatter_matches_routes(self):
-        for role in ("scout", "builder", "reviewer"):
+        for role in ("scout", "builder", "reviewer", "seat", "judge"):
             text = (PLUGIN / "agents" / f"sdlc-{role}.md").read_text().split("---")[1]
             fm = dict(ln.split(": ", 1) for ln in text.strip().splitlines() if ": " in ln)
             r = sdlc.ROUTES[role]["lite"]

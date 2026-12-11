@@ -30,18 +30,24 @@ TRACKS = ("lite", "full")  # lite: ACs live in plan.md, no separate spec gate
 BASE_BRANCHES = {"main", "master"}
 
 
-def _r(agent: str, model: str, effort: str, max_turns: int) -> dict:
-    return {"agent": agent, "model": model, "effort": effort, "max_turns": max_turns}
+def _r(agent: str, model: str, effort: str, max_turns: int, lenses: list[str] | None = None) -> dict:
+    r = {"agent": agent, "model": model, "effort": effort, "max_turns": max_turns}
+    return {**r, "lenses": lenses} if lenses else r
+
+
+LENSES = {"lite": ["correctness", "security/privacy"],
+          "full": ["correctness", "security/privacy", "tests/QA", "simplicity/cost"]}
 
 
 # Aliases only. Opus is reserved for the full-track judge, at medium effort.
-# The lite routes of scout, builder and reviewer must equal their agents' frontmatter.
+# The lite routes of scout, builder, reviewer, seat and judge must equal their agents' frontmatter.
 ROUTES = {
     "scout": {t: _r("sdlc-scout", "haiku", "low", 30) for t in TRACKS},
     "builder": {"lite": _r("sdlc-builder", "sonnet", "medium", 120), "full": _r("sdlc-builder", "sonnet", "high", 120)},
     "reviewer": {t: _r("sdlc-reviewer", "sonnet", "high", 40) for t in TRACKS},
-    "seat": {"lite": _r("sdlc-reviewer", "sonnet", "medium", 40), "full": _r("sdlc-reviewer", "sonnet", "high", 40)},
-    "judge": {"lite": _r("sdlc-reviewer", "sonnet", "high", 40), "full": _r("sdlc-reviewer", "opus", "medium", 40)},
+    "seat": {"lite": _r("sdlc-seat", "sonnet", "medium", 40, LENSES["lite"]),
+             "full": _r("sdlc-seat", "sonnet", "high", 40, LENSES["full"])},
+    "judge": {"lite": _r("sdlc-judge", "sonnet", "high", 20), "full": _r("sdlc-judge", "opus", "medium", 20)},
     "conformance": {t: _r("sdlc-reviewer", "sonnet", "medium", 40) for t in TRACKS},
 }
 SDLC_DIR = Path("docs") / "sdlc"

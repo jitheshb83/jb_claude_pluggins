@@ -1,0 +1,38 @@
+{
+  "title": "AI-DLC part B: council and judge",
+  "slug": "ai-dlc-part-b-council-and-judge",
+  "track": "full",
+  "branch": "feature/ai-dlc-part-b-council-and-judge",
+  "base": "main",
+  "created": "2026-12-11T13:39:56+01:00",
+  "approvals": {
+    "spec": {
+      "at": "2026-12-11T14:02:33+01:00",
+      "note": "User: 'lets do it' (Part B spec, council on plan+code, ledger proof)",
+      "sha256": "92c43580a324b0a3c4b593c309e79be3167f727d0e82588c72d9526d336cf2c0"
+    },
+    "plan": {
+      "at": "2026-12-11T14:17:36+01:00",
+      "note": "User: 'yes approve it' (Part B plan, helper fixture, code-only binding)",
+      "sha256": "4406e2644b36f2fa480e832ed14256522a1e9ca606d36ff4b5fe27769b865619"
+    }
+  },
+  "history": [
+    {
+      "at": "2026-12-11T13:39:56+01:00",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-11T13:39:56+01:00",
+      "event": "rationale: full: new subsystem (council seat + judge agents, judge-verdict gate in approve) across >5 files; evidence: plugins/jb-sdlc-plugin/scripts/sdlc.py:43-44 seat/judge routes are placeholders pointing at sdlc-reviewer; plugins/jb-sdlc-plugin/skills/sdlc/SKILL.md:48 no council spawn step"
+    },
+    {
+      "at": "2026-12-11T14:02:33+01:00",
+      "event": "approved spec"
+    },
+    {
+      "at": "2026-12-11T14:17:36+01:00",
+      "event": "approved plan"
+    }
+  ]
+}
