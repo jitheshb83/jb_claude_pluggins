@@ -57,9 +57,18 @@ they work, and collect everything before step 4.
    `REVISE` at round 3 records `ESCALATED`: give the user the open list;
    they decide. If they accept code changed after the escalation, record it
    with `sdlc.py council override review --note "<user's words>"`.
-7. When the verdict is `APPROVE` (or `ESCALATED` and the user accepts), set
-   `Verdict: PASS` and record it. Committing docs keeps the council verdict;
-   any code change outside `docs/sdlc/` needs a new round.
+7. **Conformance, after the council and any fixes are committed.**
+   ```bash
+   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sdlc.py" conformance
+   ```
+   It writes `conformance.md`: each AC against its test from the plan's Test plan, each changed
+   file outside `docs/sdlc/` against the plan's Changes table, and the `## Gaps`. Never write the file
+   yourself. Fix a gap in the code or the plan (a plan edit is a re-plan the user approves) and
+   regenerate. A file the plan never mentioned can be waived only with the user's words:
+   `sdlc.py conformance --accept "<user's words>"`; an AC with no test can't be waived.
+8. When the verdict is `APPROVE` (or `ESCALATED` and the user accepts), set
+   `Verdict: PASS` and record it. Committing docs keeps the council verdict and conformance;
+   any code change outside `docs/sdlc/` needs a new round and a new `conformance` run.
    ```bash
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sdlc.py" approve review --note "<n> fixed, <m> deferred"
    ```
@@ -83,7 +92,7 @@ Diff: <base>...<branch> @ <short sha> · council: seats A–<D>[, judge][, code-
 ## Verdict: FAIL   <!-- change to PASS only when no important finding is open -->
 ```
 
-`approve review` refuses unless the file has a `Verdict: PASS` line and the
-council verdict matches the code at HEAD. The
+`approve review` refuses unless the file has a `Verdict: PASS` line, the
+council verdict matches the code at HEAD and `conformance.md` is current with no gaps. The
 approval is tied to the file's contents, so editing `review.md` afterwards
 re-opens the gate.

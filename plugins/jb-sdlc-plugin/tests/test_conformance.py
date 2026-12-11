@@ -612,6 +612,26 @@ class RetireTest(Repo):
                         self.assertTrue(top in sys.stdlib_module_names or top in local, (f.name, name))
 
 
+class DocsTest(unittest.TestCase):
+    def test_skills_and_readme_describe_commands(self):
+        def read(*parts):
+            return PLUGIN.joinpath(*parts).read_text()
+        readme = read("README.md")
+        for needle in ("sdlc.py conformance", "--accept", "pr-body --write", "## Council and cost", "merged #",
+                       "awaiting", "unknown", "C1: conformance"):
+            self.assertIn(needle, readme)
+        self.assertIn("conformance.md", readme.split("## Files it writes")[1].split("## Switches")[0])
+        review = read("skills", "sdlc-review", "SKILL.md")
+        self.assertIn("sdlc.py\" conformance", review)
+        self.assertIn("--accept", review)
+        self.assertIn("pr-body --write", read("skills", "sdlc-ship", "SKILL.md"))
+        self.assertIn("one repo-root-relative path", read("skills", "sdlc-plan", "SKILL.md"))
+        sdlc_skill = read("skills", "sdlc", "SKILL.md")
+        self.assertIn("route <scout|builder|seat|judge>", sdlc_skill)
+        for needle in ("conformance", "pr-body"):
+            self.assertIn(needle, sdlc_skill)
+
+
 class FixtureTest(Repo):
     def test_cli_new_clears_flag_unless_kept(self):
         cli(self.repo, "new", "Thing")

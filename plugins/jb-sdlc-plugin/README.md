@@ -36,8 +36,8 @@ task and walks it through the phases.
 | Size | Sizes it as quick, lite or full, citing evidence | Answer its questions |
 | Plan | Writes the plan; a council checks it | Approve the plan (and the spec on full) |
 | Build | Builds test-first in a subagent | Decide anything it reports BLOCKED |
-| Review | Reviews the code with the council | Approve any fix list |
-| Ship | Bumps the version, writes `pr.md`, commits locally | Confirm each push and PR prompt |
+| Review | Reviews the code with the council, then checks it against the plan | Approve any fix list |
+| Ship | Bumps the version, writes `pr.md` with the council and cost section, commits locally | Confirm each push and PR prompt |
 
 Pushes and PRs wait for your confirmation and the kit never merges; see the [limits](#details).
 
@@ -119,7 +119,7 @@ subcommands you're most likely to see or run yourself.
 |---|---|
 | `new "<title>" --why "<evidence>"` | Starts a feature: branch plus `docs/sdlc/` dir. `--why` is required. |
 | `track <lite\|full>` | Switches the active feature's track; dropping to lite needs `--note`. |
-| `status` | Shows the active feature for this branch, its phase and spend. |
+| `status` | Shows the active feature for this branch, its phase and spend. Shipped features also get a `merge` field. |
 | `approve <gate> --note "<your words>"` | Records a gate approval. |
 | `reopen <gate>` | Clears a gate and every later one. |
 | `revert-drift <paths>` | Restores files reported as unapproved changes. |
@@ -128,6 +128,8 @@ subcommands you're most likely to see or run yourself.
 | `route <role>` | Prints `{agent, model, effort, max_turns}` for a role. |
 | `vault note\|log\|show\|cost` | The context vault and activity ledger. |
 | `council record\|diff\|override` | Records a council round, diffs since the last round, or records your decision after `ESCALATED`. |
+| `conformance [--accept "<your words>"]` | Writes `conformance.md`; `--accept` waives files the plan never mentioned. |
+| `pr-body [--write]` | Prints the `## Council and cost` section; `--write` puts it into `pr.md`. |
 
 ## Council and judge
 
@@ -200,6 +202,45 @@ flowchart LR
   over the cap. So `sdlc.py council override <plan|review> --note "<your
   words>"` records `OVERRIDDEN` for the current plan.md or HEAD; `approve`
   still needs `--note`.
+
+## Conformance and the PR body
+
+After the code council, `sdlc.py conformance` writes `conformance.md` in the
+feature dir. The script writes it and the hook refuses edits to it. It
+holds file names, AC ids, verdicts and cost figures only:
+
+- one row per acceptance criterion (from `spec.md`, or `plan.md` on lite)
+  naming its test from the plan's Test plan table;
+- one row per file changed outside `docs/sdlc/` (`git diff <base>...HEAD`)
+  naming its row in the plan's Changes table;
+- a `## Gaps` section: every AC without a test and every file the plan never
+  mentioned, or `None`, plus the head it was generated at.
+
+Matching is by name, not behaviour. A Changes row matches a file by its exact
+path, or a directory ending in `/` with two or more segments; there are no
+globs. List one repo-root-relative path per row.
+
+`approve review` refuses when `conformance.md` is missing, the code changed
+since it was generated, or Gaps isn't `None`. Fix a gap in the code or the
+plan, then regenerate. For files the plan never mentioned, you can waive them
+with `sdlc.py conformance --accept "<your words>"`. That covers only the files
+unplanned at that moment, never an AC with no test, and it keeps your words in
+`state.json` only: `conformance.md` and the PR body show the file names and
+"accepted by user". Features created before 0.6.0 skip this gate.
+
+`sdlc.py pr-body` prints a `## Council and cost` section: the verdict, round,
+track and short head of each council, the conformance result, then tokens and
+cost per phase from the ledger (`null` where it has no figure). It never
+holds prompts, outputs, finance data or your words. `pr-body --write` puts it
+into `pr.md`, replacing an older copy, and `approve ship` refuses a `pr.md`
+without the current council, conformance and accepted-file lines (the cost
+table isn't compared, since it changes with every agent turn).
+
+`status` adds a `merge` field once a feature has shipped: `awaiting`,
+`merged #<n>` when `gh` finds the merged PR, `merged` when the branch is
+already contained in the base, or `unknown` when `gh` is unavailable or
+`SDLC_NO_GH` is set. The phase and gates are unchanged, so `done` still means
+"every gate approved".
 
 ## Cost and models
 
@@ -337,8 +378,8 @@ drifts from the lite-track route.
 | `sdlc-spec` skill | session, `medium` | Writes the one-page spec with testable ACs (full track only). |
 | `sdlc-plan` skill | session, **`high`** | Writes the plan: files, steps, AC→test map, verification commands. Runs the plan council before your approval. |
 | `sdlc-build` skill | thin coordinator | Delegates to `sdlc-builder`, handles BLOCKED decisions with you, spot-checks the result and records evidence. |
-| `sdlc-review` skill | thin coordinator | Runs the code council on every track, plus `code-review` (high) on the full track and `security-review` when relevant, both fed to the judge. |
-| `sdlc-ship` skill | session, `low` | Branch check, version bump, `pr.md`, a final **local** commit, then the push and PR commands, which Claude runs only if you confirm each one. |
+| `sdlc-review` skill | thin coordinator | Runs the code council on every track, plus `code-review` (high) on the full track and `security-review` when relevant, both fed to the judge, then `sdlc.py conformance`. |
+| `sdlc-ship` skill | session, `low` | Branch check, version bump, `pr.md` plus the `pr-body` section, a final **local** commit, then the push and PR commands, which Claude runs only if you confirm each one. |
 | `sdlc-scout` agent | **haiku**, `low`, 30 turns, no CLAUDE.md | Read-only code locator, used instead of the built-in Explore (which runs on Opus). |
 | `sdlc-builder` agent | **sonnet**, `medium` (`high` on full track), 120 turns | Test-first implementation in an isolated context. |
 | `sdlc-seat` agent | **sonnet**, `medium` (`high` on full track), 40 turns | Read-only council seat: one lens, a cited findings table and `Seat verdict: APPROVE\|REVISE`. |
@@ -389,6 +430,7 @@ docs/sdlc/2026-11-20-card-import/
   spec.md      full track only: problem, ACs, non-goals
   plan.md      (lite: goal + ACs +) files, steps, AC→test map, verification
   review.md    AC table, findings, Verdict
+  conformance.md  generated by `sdlc.py conformance`: AC to test, file to plan, Gaps
   pr.md        PR description used when the branch is published
   state.json   track, branch, base, approvals (written only by sdlc.py)
   vault/       context.md, decisions.md, progress.md (written only by `sdlc.py vault note`)
@@ -406,7 +448,7 @@ re-opens its gate and every gate after it.
 | `SDLC_ALLOW_PUSH=1` | Lets every push, PR and release command through without the prompt, including the ones that are otherwise refused. Claude can't set it inline, but **you** can: `! SDLC_ALLOW_PUSH=1 git push …`. Setting it before the session starts lets Claude push too. |
 | `SDLC_AUTOROUTE=off` | Disables the router. |
 | `SDLC_LEAN=off` | Disables the output-token watchdog. |
-| `SDLC_NO_GH=1` | Skips the merged-PR lookup. |
+| `SDLC_NO_GH=1` | Skips the merged-PR lookup; `status` then shows `merge: unknown`. |
 | `SDLC_NO_FETCH=1` | Skips the pre-check `git fetch`, for offline use. |
 
 - If a hook hits an internal error, it allows the action.
@@ -429,9 +471,9 @@ and bin directories.
 
 ## Roadmap
 
-Part A (0.4.0) shipped the vault, the ledger, routing and budgets, and part B
-(0.5.0) the council and judge. Only part C remains, with its own spec, plan,
-review and PR:
+Part A (0.4.0) shipped the vault, the ledger, routing and budgets, part B
+(0.5.0) the council and judge, and part C1 (0.6.0) conformance, the generated PR
+body and the merged marker. Only C2 remains, with its own spec, plan, review and PR:
 
 - **B: council and judge** (0.5.0, shipped)
   - Before the plan and review gates, a council reviews the plan and then
@@ -445,13 +487,17 @@ review and PR:
   - Re-review rounds send only what changed, with a cap of 3 rounds before
     you decide.
   - It also adds a lock and pruning for the ledger's `marks.json`.
-- **C: conformance and ship**
-  - `conformance.md` maps each plan step and acceptance criterion to changed
-    files and tests, and is required before the review gate.
-  - The coordinator runs the push and `gh pr create` itself, still behind
-    your permission prompt, and the PR body carries the council verdicts and
-    the cost summary.
-  - `status` shows a feature as `done` once its branch is merged.
+- **C1: conformance, PR body and merge marker** (0.6.0, shipped)
+  - `conformance.md` maps each acceptance criterion to its test and each
+    changed file to the plan, and is required before the review gate.
+  - `pr-body` generates the council verdicts and cost summary, checked at
+    ship; the push and `gh pr create` stay plain commands behind your prompt.
+  - `status` shows `merge` for shipped features; `phase` is unchanged.
+  - The `reviewer` and `conformance` routes and the `sdlc-reviewer` agent
+    are gone.
+- **C2: hardening** (planned)
+  - A round 4 after an APPROVE at round 3, a stricter `EVIDENCE_REF`, no Bash
+    for `sdlc-seat`, and the deferred review nits.
 
 ## Details
 
