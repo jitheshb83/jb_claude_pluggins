@@ -20,9 +20,9 @@ Bash (pattern checks, not a shell parser; a plain `git -C <dir> push|commit` is 
                                    CLAUDECODE/SDLC_* assignments, env -i/-u, HOME or uv cache vars for git
   git commit                    -> refused with unquoted words the shell may expand, on main/master or a merged
                                    branch, or for code before plan approval; else a plain one asks (not if SDLC_ALLOW_PUSH=1)
+Agent                           -> "ask" once the feature's ledger reaches its track budget (~/.claude/sdlc.json)
 
-Exit 0 allows, exit 2 refuses (stderr goes to Claude). SDLC_GATES=off disables.
-On an internal error it refuses git/gh commands and allows everything else.
+Exit 0 allows, exit 2 refuses (stderr to Claude); SDLC_GATES=off disables; an internal error refuses git/gh only.
 """
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import sdlc  # noqa: E402
-from publish import EXPANDS_MSG, ask_commit, ask_publish, commit_expands, commit_target, in_target  # noqa: E402
+from publish import EXPANDS_MSG, ask, ask_commit, ask_publish, commit_expands, commit_target, in_target  # noqa: E402
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 _RAW = ""
@@ -233,6 +233,8 @@ def main() -> None:
     cwd = Path(event.get("cwd") or os.getcwd())
     if tool == "Bash":
         gate_bash(inp.get("command", ""), cwd)
+    elif tool == "Agent" and (reason := sdlc.over_budget(cwd)):
+        ask(reason)
     elif tool in EDIT_TOOLS:
         fp = inp.get("file_path") or inp.get("notebook_path")
         if fp and (reason := path_block((cwd / os.path.expanduser(fp)).resolve())):

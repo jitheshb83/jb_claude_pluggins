@@ -129,7 +129,7 @@ def turn(mid, use=None, ts=AFTER + "00Z", model="claude-haiku-test", side=False,
     return {"type": "assistant", "timestamp": ts, "isSidechain": side, "message": msg}
 
 
-class LedgerTest(Repo):
+class LedgerBase(Repo):
     def setUp(self):
         super().setUp()
         cli(self.repo, "new", "Thing")
@@ -158,6 +158,8 @@ class LedgerTest(Repo):
     def records(self):
         return [json.loads(ln) for ln in self.activity.read_text().splitlines()] if self.activity.exists() else []
 
+
+class LedgerTest(LedgerBase):
     def test_subagent_record_dedups_by_message_id(self):
         self.subagent([{"type": "user", "timestamp": AFTER + "00Z", "message": {"content": "go"}},
                        *[turn("m1", usage(10, 5, 100, 1000)) for _ in range(3)],
@@ -224,6 +226,35 @@ class LedgerTest(Repo):
         self.assertFalse((other / ".git" / "sdlc-vault").exists())
         r = subprocess.run([sys.executable, str(LEDGER)], input="not json", env=self.env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0)
+
+
+class BudgetTest(LedgerBase):
+    def spawn(self):
+        r = gate(self.repo, "Agent", {"subagent_type": "sdlc-scout", "prompt": "find x"}, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
+
+    def test_agent_asks_when_over_budget(self):
+        self.config.write_text(json.dumps({"budget_tokens": {"lite": 100, "full": 10_000}}))
+        self.subagent([turn("m1", usage(100, 50))])
+        out = self.spawn()
+        self.assertEqual(out["permissionDecision"], "ask")
+        self.assertIn("spent 150 of 100 tokens", out["permissionDecisionReason"])
+        self.config.write_text(json.dumps({"budget_usd": {"lite": 0.5}, "price_per_mtok": {
+            "haiku": {"input": 1, "output": 5, "cache_creation": 1, "cache_read": 1}}}))
+        self.subagent([turn("m2", usage(1_000_000, 0))], agent="sdlc-reviewer")
+        self.assertIn("spent $1.000000 of $0.5", self.spawn()["permissionDecisionReason"])
+
+    def test_agent_allowed_under_budget(self):
+        self.config.write_text(json.dumps({"budget_tokens": {"lite": 1000}, "budget_usd": {"lite": 9}}))
+        self.subagent([turn("m1", usage(100, 50))])
+        self.assertIsNone(self.spawn())
+
+    def test_no_config_never_blocks(self):
+        self.subagent([turn("m1", usage(10**9, 10**9))])
+        self.assertIsNone(self.spawn())
+        self.config.write_text("{not json")
+        self.assertIsNone(self.spawn())
 
 
 def ledger_keys():

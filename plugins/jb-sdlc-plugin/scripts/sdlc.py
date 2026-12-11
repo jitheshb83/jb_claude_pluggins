@@ -660,6 +660,36 @@ def ledger_totals(root: Path, state: dict) -> dict:
     return out
 
 
+def budget(root: Path, state: dict, totals: dict | None = None) -> dict:
+    """Spend against the track's budget_tokens / budget_usd from the config; limits are None when unset."""
+    cfg, track = load_config(), state.get("track", "full")
+    total = (totals or ledger_totals(root, state))["total"]
+
+    def limit(key: str):
+        v = cfg.get(key)
+        v = v.get(track) if isinstance(v, dict) else None
+        return v if isinstance(v, (int, Decimal)) and not isinstance(v, bool) else None
+    return {"tokens": total["tokens"], "budget_tokens": limit("budget_tokens"),
+            "cost_usd": total["cost_usd"], "budget_usd": limit("budget_usd")}
+
+
+def over_budget(cwd: Path) -> str | None:
+    """Why the next Agent spawn needs the user's OK, or None: the active feature reached its budget."""
+    root = repo_root(cwd)
+    s = active_feature(root) if root else None
+    if not s or s.get("_corrupt") or s.get("_missing"):
+        return None
+    b = budget(root, s)
+    if b["budget_tokens"] is not None and b["tokens"] >= b["budget_tokens"]:
+        spent = f"spent {b['tokens']} of {b['budget_tokens']} tokens"
+    elif b["budget_usd"] is not None and b["cost_usd"] is not None and Decimal(b["cost_usd"]) >= b["budget_usd"]:
+        spent = f"spent ${b['cost_usd']} of ${b['budget_usd']}"
+    else:
+        return None
+    return (f"SDLC budget for '{s['title']}' ({s.get('track', 'full')} track): {spent}. Allow to spawn this "
+            f"agent anyway; see `sdlc.py vault cost`.")
+
+
 def rationale(state: dict) -> str | None:
     for h in state.get("history", []):
         if str(h.get("event", "")).startswith(RATIONALE):
