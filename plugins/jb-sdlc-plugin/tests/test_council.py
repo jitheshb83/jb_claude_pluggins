@@ -222,6 +222,7 @@ class RecordTest(CouncilBase):
         for head in ("Must-fix: none", "Must-fix items: none"):
             self.rewrite("## Round 1\n\n" + seat("A", ("important", "somewhere", "x leaks")) + seat("B")
                          + f"### Judge\nJudge verdict: APPROVE\n{head}\nDropped (uncited):\n- A1: no citation\n")
+            self.seed(seats=2, judges=1)
             r = self.record()
             self.assertEqual(r.returncode, 0, f"{head}: {r.stderr}")
 
