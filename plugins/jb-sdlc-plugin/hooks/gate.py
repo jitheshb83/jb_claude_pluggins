@@ -130,7 +130,7 @@ def path_block(path: Path) -> str | None:
     in_sdlc = [p.casefold() for p in rel.parts[:2]] == [p.casefold() for p in sdlc.SDLC_DIR.parts]
     if in_sdlc and (rel.name.casefold() in ("state.json", sdlc.CONFORMANCE_FILE)
                     or [p.casefold() for p in rel.parts[3:4]] == ["vault"]):
-        return f"{rel} is written only by `sdlc.py` (approve, conformance, vault note), never by editing: approvals come from the user."
+        return f"{rel} is written only by `sdlc.py approve` (state), `sdlc.py conformance` or `sdlc.py vault note` (vault), never by editing."
     feat = sdlc.active_feature(root)
     if feat and in_sdlc and rel.name.casefold() in ("plan.md", "spec.md") \
             and sdlc.approval_valid(feat, "spec") and sdlc.approval_valid(feat, "plan"):

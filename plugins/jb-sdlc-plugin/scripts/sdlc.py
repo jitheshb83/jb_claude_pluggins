@@ -1335,7 +1335,8 @@ def pr_body_lines(state: dict) -> list[str]:
 def pr_body(root: Path, state: dict) -> str:
     tot = ledger_totals(root, state)
     rows = []
-    for name, g in [*((ph, tot["by_phase"].get(ph)) for ph in PHASES), ("total", tot["total"] if tot["total"]["runs"] else None)]:
+    known = [*((ph, tot["by_phase"].get(ph)) for ph in PHASES), ("total", tot["total"] if tot["total"]["runs"] else None)]
+    for name, g in known:
         rows.append(f"| {name} | {g['tokens'] if g else 'null'} | {(g and g['cost_usd']) or 'null'} |")
     return "\n".join([PR_HEADING, "", *pr_body_lines(state), "", "| Phase | Tokens | Cost USD |", "|---|---|---|",
                       *rows])

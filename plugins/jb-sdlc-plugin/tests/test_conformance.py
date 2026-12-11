@@ -632,6 +632,34 @@ class DocsTest(unittest.TestCase):
             self.assertIn(needle, sdlc_skill)
 
 
+LITE_PLAN = ("# Plan (lite): Thing\n## Goal\n- fix x\n## Evidence\n- app.py:1 sets x = 1\n"
+             "## Acceptance criteria\n- AC1: given x, then y\n## Changes\n| File | Change |\n|---|---|\n"
+             "| `app.py` | set x |\n## Steps\n1. do it\n## Test plan\n| AC | Test (file::name) | Kind |\n"
+             "|---|---|---|\n| AC1 | tests/test_app.py::test_y | unit |\n## Open questions\nNone\n")
+
+
+class FlowTest(KeepFlag):
+    def test_full_happy_path_with_flag_kept(self):
+        cli(self.repo, "new", "Thing")
+        d = self.feature_dir()
+        (d / "plan.md").write_text(LITE_PLAN)
+        cli(self.repo, "approve", "plan", "--note", "user: go")
+        (self.repo / "app.py").write_text("x = 2\n")
+        sh(self.repo, "git", "commit", "-qam", "fix: x")
+        cli(self.repo, "approve", "build", "--evidence", "pytest: 1 passed")
+        (d / "review.md").write_text("# Review\n## Verdict: PASS\n")
+        self.assertIn("sdlc.py conformance", cli(self.repo, "approve", "review", check=False).stderr)
+        self.assertIn("Gaps: None", cli(self.repo, "conformance").stdout)
+        cli(self.repo, "approve", "review")
+        self.assertIn("pr.md", cli(self.repo, "approve", "ship", check=False).stderr)
+        (d / "pr.md").write_text("Fixes x.\n")
+        self.assertIn("pr-body --write", cli(self.repo, "approve", "ship", check=False).stderr)
+        cli(self.repo, "pr-body", "--write")
+        cli(self.repo, "approve", "ship")
+        shipped = json.loads(cli(self.repo, "status").stdout)["features"][-1]
+        self.assertEqual((shipped["phase"], shipped["merge"]), ("done", "unknown"))
+
+
 class FixtureTest(Repo):
     def test_cli_new_clears_flag_unless_kept(self):
         cli(self.repo, "new", "Thing")

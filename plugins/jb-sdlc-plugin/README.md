@@ -493,7 +493,7 @@ body and the merged marker. Only C2 remains, with its own spec, plan, review and
   - `pr-body` generates the council verdicts and cost summary, checked at
     ship; the push and `gh pr create` stay plain commands behind your prompt.
   - `status` shows `merge` for shipped features; `phase` is unchanged.
-  - The `reviewer` and `conformance` routes and the `sdlc-reviewer` agent
+  - The `reviewer` and `conformance` routes and their unused review agent
     are gone.
 - **C2: hardening** (planned)
   - A round 4 after an APPROVE at round 3, a stricter `EVIDENCE_REF`, no Bash
