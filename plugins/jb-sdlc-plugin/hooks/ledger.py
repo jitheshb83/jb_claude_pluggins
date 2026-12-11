@@ -2,7 +2,8 @@
 """SubagentStop / Stop hook for jb-sdlc-plugin: the activity and cost ledger.
 
 SubagentStop  one record per subagent run, from agent_transcript_path (byte-offset mark per transcript,
-              so a resumed agent's earlier messages aren't recounted)
+              so a resumed agent's earlier messages aren't recounted; only the newest KEEP_AGENTS marks
+              are kept, so an agent pruned after 50 others and then resumed is counted again in full)
 Stop          one record for the coordinator's usage since the last Stop, from transcript_path
               (byte-offset mark per session; only messages on the feature's branch after it was created)
 

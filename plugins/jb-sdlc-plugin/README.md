@@ -10,8 +10,9 @@ ledger that records the tokens and cost of each agent run, checked against
 an optional budget. One routing table picks each role's model and effort,
 so the choice is evidence-based rather than copied into prose. The design
 follows AWS's AI-Driven Development Lifecycle (AI-DLC): humans approve
-before any execution, and every step leaves an audit trail. See
-[Roadmap](#roadmap) for the council and conformance parts still to come.
+before any execution, and every step leaves an audit trail. A council of
+read-only seats checks the plan and the code before each of those gates. See
+[Roadmap](#roadmap) for the conformance part that remains.
 
 ## How it works
 
@@ -268,16 +269,23 @@ flowchart LR
   `sdlc-seat` runs (plus an `sdlc-judge` run when judged) since plan.md or
   the code last changed. An empty ledger means the ledger hooks aren't active.
 - **Verdict** is derived, never passed in: the judge's, or APPROVE when no
-  judge was needed. `approve plan` needs APPROVE or ESCALATED for the current
-  plan.md sha; `approve review` for HEAD, and commits under `docs/sdlc/`
-  keep it valid. Features created before 0.5.0 keep their old gates.
+  judge was needed. `approve plan` needs APPROVE, ESCALATED or OVERRIDDEN,
+  recorded on the feature's current track, for the current plan.md sha;
+  `approve review` for HEAD, and commits under `docs/sdlc/` keep it valid.
+  `sdlc.py track` clears the verdicts. A new round can't be below the
+  recorded one, and after REVISE it must be the next. Features created
+  before 0.5.0 keep their old gates.
 - **Delta rounds.** `council diff plan` diffs plan.md against the snapshot
   from the last recorded round (kept in the local ledger dir), and
   `council diff review` prints `git diff <recorded head>..HEAD`. Rounds 2 and 3
   brief the seats with only that diff and the open must-fix list.
 - **Escalation.** A judge REVISE at round 3 records `ESCALATED`. You get the
-  open must-fix list and decide: fix it outside the council, accept it with
-  `approve ... --note "<your words>"` (required), or abandon.
+  open must-fix list and decide: accept it as it stands with
+  `approve ... --note "<your words>"` (required), or abandon. If you fix it
+  yourself, the change invalidates the verdict and round 4 is over the cap,
+  so `sdlc.py council override <plan|review> --note "<your words>"` records
+  `OVERRIDDEN` for the current plan.md or HEAD; `approve` still needs
+  `--note`.
 
 ## Rules the kit enforces
 
@@ -412,11 +420,11 @@ bin directories.
 
 ## Roadmap
 
-Part A (0.4.0) shipped the vault, the ledger, routing and budgets. The rest of
-the AI-DLC work comes in two more features, each with its own spec, plan,
+Part A (0.4.0) shipped the vault, the ledger, routing and budgets, and part B
+(0.5.0) the council and judge. Only part C remains, with its own spec, plan,
 review and PR:
 
 | Part | Adds |
 |---|---|
-| **B: council and judge** | Before each human gate, a council reviews the spec, the plan and then the code. Lite gets 2 read-only seats (correctness, security and privacy); full gets 4 (adding tests and QA, and simplicity and cost). Seats run in parallel and are anonymised for the judge, who runs only when the seats disagree or raise important findings. Every finding must cite `path:line` or a command, and uncited ones are dropped. Re-review rounds send only what changed, with a cap of 3 rounds before you decide. It also adds a lock and pruning for the ledger's `marks.json`. |
+| **B: council and judge** (0.5.0, shipped) | Before the plan and review gates, a council reviews the plan and then the code (there is no spec council). Lite gets 2 read-only seats (correctness, security and privacy); full gets 4 (adding tests and QA, and simplicity and cost). Seats run in parallel and are anonymised for the judge, who runs only when any seat says REVISE or raises an important finding. Every finding must cite `path:line` or a command, and uncited ones are dropped. Re-review rounds send only what changed, with a cap of 3 rounds before you decide. It also adds a lock and pruning for the ledger's `marks.json`. |
 | **C: conformance and ship** | `conformance.md` maps each plan step and acceptance criterion to changed files and tests, and is required before the review gate. The coordinator runs the push and `gh pr create` itself, still behind your permission prompt, and the PR body carries the council verdicts and the cost summary. `status` shows a feature as `done` once its branch is merged. |

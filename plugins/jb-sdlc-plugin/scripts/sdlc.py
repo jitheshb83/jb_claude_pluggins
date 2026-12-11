@@ -997,13 +997,14 @@ def _table_rows(part: str) -> list[list[str]] | None:
 
 def parse_round(text: str, track: str) -> tuple[dict, list[str]]:
     """Check the highest '## Round N' of a council file; returns ({round, judge, verdict}, errors)."""
-    heads = list(re.finditer(r"(?m)^## Round (\d+)[ \t]*$", text))
+    heads = list(re.finditer(r"(?m)^## Round (\d+)\b.*$", text))
     if not heads:
         return {}, [f"no '## Round N' section: use the round template in {COUNCIL_REF}"]
     m = max(heads, key=lambda h: int(h.group(1)))
     n, nxt = int(m.group(1)), re.search(r"(?m)^## ", text[m.end():])
     body = text[m.end():m.end() + nxt.start() if nxt else len(text)]
-    errs: list[str] = []
+    nums = [int(h.group(1)) for h in heads]
+    errs = [f"round {k} appears more than once in the council file" for k in sorted(set(nums)) if nums.count(k) > 1]
     if n > MAX_ROUNDS:
         errs.append(f"round {n} is above the cap of {MAX_ROUNDS}: escalate to the user instead")
     seats, judge = {}, None
@@ -1014,6 +1015,8 @@ def parse_round(text: str, track: str) -> tuple[dict, list[str]]:
             seats[sm.group(1).upper()] = part
         elif head.strip().lower().startswith("judge"):
             judge = part
+        else:  # its rows would otherwise go unchecked
+            errs.append(f"unknown heading '### {head.strip()}' in round {n}: use ### Seat A-D or ### Judge")
     dropped, jv = "", None
     if judge is not None:
         jm = re.search(_VERDICT.format("judge"), judge)
@@ -1023,7 +1026,7 @@ def parse_round(text: str, track: str) -> tuple[dict, list[str]]:
         dm = re.search(r"(?im)^\W*dropped \(uncited\)", judge)
         dropped = judge[dm.end():] if dm else ""
         pre = judge[:dm.start()] if dm else judge
-        mm = re.search(r"(?im)^\W*must-fix\b", pre)
+        mm = re.search(r"(?im)^\W*must-fix\b[^:\n]*:?", pre)
         errs += [f"judge must-fix item cites no path:line or `command`: {it[:60]}"
                  for it in _items(pre[mm.end():] if mm else "") if not EVIDENCE_REF.search(it)]
     flagged = False
@@ -1062,9 +1065,13 @@ def code_dirty(root: Path) -> bool:
 def council_gate(root: Path, state: dict, ph: str) -> str | None:
     """Why `approve ph` lacks a usable council verdict, or None."""
     v = (state.get("verdicts") or {}).get(ph)
-    if not isinstance(v, dict) or v.get("verdict") not in ("APPROVE", "ESCALATED"):
+    if not isinstance(v, dict) or v.get("verdict") not in ("APPROVE", "ESCALATED", "OVERRIDDEN"):
         got = f"the council verdict is {v.get('verdict')}" if isinstance(v, dict) else "no council verdict"
         return f"{got}: run the {ph} council, then `sdlc.py council record {ph}` (see {COUNCIL_REF})"
+    track = state.get("track", "full")
+    if v.get("track") != track:
+        return (f"the council verdict was recorded on the {v.get('track')} track, not {track}: run the {track} "
+                f"council and `sdlc.py council record {ph}`")
     if ph == "plan" and v.get("sha256") != sha(state["_dir"] / "plan.md"):
         return "plan.md changed since the council's verdict: run a delta round and `sdlc.py council record plan`"
     if ph == "review" and (code_dirty(root) or git(root, "diff", "--quiet", str(v.get("head")), "HEAD",
@@ -1085,18 +1092,24 @@ def subject_changed(root: Path, state: dict, ph: str) -> dt.datetime:
 
 
 def council_proof(root: Path, state: dict, ph: str, judged: bool) -> list[str]:
-    """The ledger must show the track's seat runs, and a judge run when judged, since the subject changed."""
+    """The ledger must show the track's ok seat runs in this phase, and a judge run when judged, since the
+    subject changed or the last round was recorded, whichever is later."""
     recs = ledger_records(root, state)
     if not recs:
         return ["the feature's ledger is empty, so the ledger hooks aren't active: update jb-sdlc-plugin "
                 "(0.5.0 or later), restart the session and run the council again"]
     since = subject_changed(root, state, ph)
+    try:
+        since = max(since, dt.datetime.fromisoformat(str(((state.get("verdicts") or {}).get(ph) or {})["at"])))
+    except (KeyError, ValueError, TypeError):
+        pass
 
     def runs(name: str) -> int:
         n = 0
         for r in recs:
             agent = str(r.get("agent") or "")
-            if r.get("kind") != "agent" or not (agent == name or agent.endswith(":" + name)):
+            if (r.get("kind") != "agent" or r.get("phase") != ph or r.get("status") != "ok"
+                    or not (agent == name or agent.endswith(":" + name))):
                 continue
             try:
                 t = dt.datetime.fromisoformat(str(r.get("ts")))
@@ -1108,11 +1121,11 @@ def council_proof(root: Path, state: dict, ph: str, judged: bool) -> list[str]:
     subject = "plan.md" if ph == "plan" else "the code"
     errs, seats, need = [], runs("sdlc-seat"), len(LENSES[track])
     if seats < need:
-        errs.append(f"the ledger shows {seats} sdlc-seat run(s) since {subject} last changed "
-                    f"({since.isoformat()}); the {track} track needs {need}")
+        errs.append(f"the ledger shows {seats} sdlc-seat run(s) in the {ph} phase since {subject} last changed "
+                    f"or the last round ({since.isoformat()}); the {track} track needs {need}")
     if judged and not runs("sdlc-judge"):
-        errs.append(f"the round has a judge section but the ledger shows no sdlc-judge run since {subject} "
-                    f"last changed")
+        errs.append(f"the round has a judge section but the ledger shows no sdlc-judge run in the {ph} phase "
+                    f"since {subject} last changed or the last round")
     return errs
 
 
@@ -1262,7 +1275,7 @@ def cmd_approve(a) -> None:
             why = council_gate(root, s, ph)
             if why:
                 sys.exit(f"sdlc: not ready to approve: {why}")
-            if s["verdicts"]["review"]["verdict"] == "ESCALATED" and not (a.note or "").strip():
+            if s["verdicts"]["review"]["verdict"] != "APPROVE" and not (a.note or "").strip():
                 sys.exit("sdlc: the review council escalated: --note is required, quoting the user's decision.")
         entry["sha256"] = sha(f)
     if ph == "build":
@@ -1315,6 +1328,7 @@ def cmd_track(a) -> None:
         for ph in PHASES[PHASES.index("plan"):]:
             s.get("approvals", {}).pop(ph, None)  # the lite plan must carry the ACs and be re-approved
     s["track"] = a.track
+    s.pop("verdicts", None)  # a council of the other track's size
     if a.track == "full":
         spec = s["_dir"] / "spec.md"
         if not spec.exists():
@@ -1431,31 +1445,56 @@ def cmd_council(a) -> None:
     s = _feature_or_die(root)
     ph, f = a.phase, s["_dir"] / f"council-{a.phase}.md"
     v = (s.get("verdicts") or {}).get(ph) or {}
-    snap = ledger_dir(root, s) / "council" / "plan.md"
+    snap, plan = None, s["_dir"] / "plan.md"
+    if ph == "plan":
+        ld = ledger_dir(root, s)
+        if ld is None:
+            sys.exit("sdlc: no local ledger dir (git dir not found), so the plan council can't be recorded.")
+        snap = ld / "council" / "plan.md"
     if a.action == "diff":
         if not v or ph == "plan" and not snap.exists():
             sys.exit(f"sdlc: no recorded {ph} round to diff against: run `sdlc.py council record {ph}` first.")
         if ph == "review":
-            print(git(root, "diff", f"{v['head']}..HEAD", timeout=30) or "")
+            out = git(root, "diff", f"{v['head']}..HEAD", "--", ".", f":!{SDLC_DIR}", timeout=30)
+            if out is None:
+                sys.exit(f"sdlc: git diff failed or timed out against the recorded head {v['head']}.")
+            print(out)
             return
-        plan = s["_dir"] / "plan.md"
         cur = plan.read_text().splitlines(keepends=True) if plan.exists() else []
         sys.stdout.writelines(difflib.unified_diff(snap.read_text().splitlines(keepends=True), cur,
                                                    f"plan.md (round {v['round']})", "plan.md"))
         return
-    if not f.exists():
-        sys.exit(f"sdlc: write {f.relative_to(root)} from the round template in {COUNCIL_REF} first.")
-    rnd, errs = parse_round(f.read_text(), s.get("track", "full"))
-    plan = s["_dir"] / "plan.md"
+    track = s.get("track", "full")
+    if a.action == "override":
+        if v.get("verdict") != "ESCALATED":
+            sys.exit(f"sdlc: the {ph} council verdict is {v.get('verdict') or 'missing'}, not ESCALATED: "
+                     f"override is only for the user's decision after an escalation.")
+        if not (a.note or "").strip():
+            sys.exit("sdlc: override needs --note with the user's words.")
+        rnd, errs = {"round": v.get("round"), "verdict": "OVERRIDDEN"}, []
+    else:
+        if not f.exists():
+            sys.exit(f"sdlc: write {f.relative_to(root)} from the round template in {COUNCIL_REF} first.")
+        rnd, errs = parse_round(f.read_text(), track)
+        if rnd:
+            errs += council_proof(root, s, ph, rnd["judge"])
+        if rnd and v and rnd["round"] < v.get("round", 0):
+            errs.append(f"round {rnd['round']} is below the recorded round {v['round']}: add a new round")
+        elif rnd and v.get("verdict") == "REVISE" and rnd["round"] != v["round"] + 1:
+            errs.append(f"the council said REVISE at round {v['round']}, so the next round must be round "
+                        f"{v['round'] + 1}")
+        elif rnd and v.get("verdict") == "ESCALATED":
+            errs.append(f"the {ph} council escalated: the user decides, then `sdlc.py council override {ph} "
+                        f"--note \"<their words>\"`")
     if ph == "plan" and not plan.exists():
         errs.append("plan.md is missing")
-    if rnd:
-        errs += council_proof(root, s, ph, rnd["judge"])
     if ph == "review" and code_dirty(root):
         errs.append(f"uncommitted changes outside {SDLC_DIR}: commit the code the council reviewed first")
     if errs:
         sys.exit("sdlc: council round not accepted:\n  " + "\n  ".join(errs))
-    entry = {"round": rnd["round"], "verdict": rnd["verdict"], "at": now()}
+    entry = {"round": rnd["round"], "verdict": rnd["verdict"], "track": track, "at": now()}
+    if a.action == "override":
+        entry["note"] = a.note.strip()
     if ph == "plan":
         entry["sha256"] = sha(plan)
         snap.parent.mkdir(parents=True, exist_ok=True)
@@ -1463,7 +1502,8 @@ def cmd_council(a) -> None:
     else:
         entry["head"] = git(root, "rev-parse", "HEAD")
     s.setdefault("verdicts", {})[ph] = entry
-    s.setdefault("history", []).append({"at": now(), "event": f"council {ph}: {rnd['verdict']} (round {rnd['round']})"})
+    s.setdefault("history", []).append({"at": now(), "event": f"council {ph}: {rnd['verdict']} (round {rnd['round']})"
+                                        + (f": {entry['note']}" if "note" in entry else "")})
     save(s)
     print(json.dumps({"phase": ph, **entry}))
 
@@ -1524,6 +1564,9 @@ def main(argv: list[str] | None = None) -> None:
         .add_argument("phase", choices=COUNCIL_PHASES)
     cs.add_parser("diff", help="what changed since the last recorded round, for a delta re-review") \
         .add_argument("phase", choices=COUNCIL_PHASES)
+    ov = cs.add_parser("override", help="after ESCALATED: record the user's decision for the current subject")
+    ov.add_argument("phase", choices=COUNCIL_PHASES)
+    ov.add_argument("--note", help="the user's words (required)")
     a = p.parse_args(argv)
     {"new": cmd_new, "status": cmd_status, "approve": cmd_approve,
      "reopen": cmd_reopen, "track": cmd_track, "revert-drift": cmd_revert_drift, "abandon": cmd_abandon,

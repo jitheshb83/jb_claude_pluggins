@@ -77,7 +77,9 @@ exist to prevent, so use Claude Code's own mechanism first:
      seats or judge, and seat runs the ledger doesn't show.
    - On `REVISE`, fix plan.md and run a delta round: brief the seats with
      only `sdlc.py council diff plan` and the open must-fix list. At most 3
-     rounds; `ESCALATED` goes to the user with the must-fix list.
+     rounds; `ESCALATED` goes to the user with the must-fix list. If they
+     fix plan.md themselves and accept it, record their decision with
+     `sdlc.py council override plan --note "<user's words>"`.
 6. **Approval, always before any implementation.** Show the plan (on the
    lite track: the Goal, the Acceptance criteria, the Changes table and the
    diagram link) and the council verdict, and ask whether to approve or

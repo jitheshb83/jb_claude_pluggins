@@ -94,3 +94,37 @@ Lens: simplicity/cost
 is missing, the round is above 3, or the ledger lacks the `sdlc-seat` runs
 (and the `sdlc-judge` run) since plan.md or the code last changed. Verdict:
 the judge's, else `APPROVE`; a judge `REVISE` at round 3 is `ESCALATED`.
+
+It also refuses an unknown `###` heading inside the round, a round number
+used twice, a round below the recorded one, and, after a recorded `REVISE`,
+any round but the next. A heading may carry trailing text
+(`## Round 2 (delta)`); `Must-fix: none` on the heading line means none.
+
+Proof counts only `ok` seat and judge runs whose ledger `phase` is the
+council's phase (plan seats run in phase `plan`, code seats in phase
+`review`), and only those after the later of the subject's last change and
+the last recorded round, so round N's runs never prove round N+1.
+
+The subject's last change is plan.md's mtime, or the committer date of the
+last commit outside `docs/sdlc/`. Touching plan.md, or amending or rebasing
+code commits, therefore forces a new council round even when the content is
+the same. This is deliberate: cheap to check, and never fails open.
+
+Each verdict records the track it was run on. `approve` refuses a verdict
+from the other track, and `sdlc.py track` clears the verdicts.
+
+## Escalation and override
+
+After `ESCALATED`, the user decides. To accept the current plan.md or code
+as it stands, `approve plan|review --note "<their words>"`. If they fixed it
+themselves after the escalation, the old verdict no longer matches and
+round 4 is above the cap, so record their decision instead:
+
+```bash
+python3 scripts/sdlc.py council override <plan|review> --note "<the user's words>"
+```
+
+It works only when the stored verdict is `ESCALATED`. It records
+`OVERRIDDEN`, bound to the current plan.md sha or code HEAD, with the track,
+round and note, plus a history event. `approve` then accepts it like
+`APPROVE`, and still needs `--note`.

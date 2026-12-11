@@ -55,7 +55,8 @@ they work, and collect everything before step 4.
    Run a delta round: brief the seats with only `sdlc.py council diff
    review` and the open must-fix list. **At most 3 rounds.** A judge
    `REVISE` at round 3 records `ESCALATED`: give the user the open list;
-   they decide.
+   they decide. If they accept code changed after the escalation, record it
+   with `sdlc.py council override review --note "<user's words>"`.
 7. When the verdict is `APPROVE` (or `ESCALATED` and the user accepts), set
    `Verdict: PASS` and record it. Committing docs keeps the council verdict;
    any code change outside `docs/sdlc/` needs a new round.
