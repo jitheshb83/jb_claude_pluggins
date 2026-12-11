@@ -187,8 +187,8 @@ def pick_merged(prs: list[dict], created: float | None) -> int | None:
     return max(hits) if hits else None
 
 
-def _merged_pr(root: Path, branch: str) -> int | None:
-    """PR number if this branch's PR is merged and no PR is still open. Needs gh."""
+def _gh_pr_lookup(root: Path, branch: str, timeout: float) -> list[dict] | None:
+    """The PRs `gh` lists for this branch; None when gh is unusable, fails, times out or answers badly."""
     if os.environ.get("SDLC_NO_GH") or not shutil.which("gh"):
         return None
     remote = git(root, "remote", "get-url", "origin") or ""
@@ -198,12 +198,35 @@ def _merged_pr(root: Path, branch: str) -> int | None:
         out = subprocess.run(
             ["gh", "pr", "list", "--head", branch, "--state", "all",
              "--json", "number,state,mergedAt", "--limit", "20"],
-            cwd=root, capture_output=True, text=True, timeout=4,
+            cwd=root, capture_output=True, text=True, timeout=timeout,
         )
-        prs = json.loads(out.stdout) if out.returncode == 0 else []
+        prs = json.loads(out.stdout) if out.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
         return None
-    return pick_merged(prs, _branch_created(root, branch))
+    return prs if isinstance(prs, list) else None
+
+
+def _merged_pr(root: Path, branch: str) -> int | None:
+    """PR number if this branch's PR is merged and no PR is still open. Needs gh."""
+    prs = _gh_pr_lookup(root, branch, timeout=4)
+    return None if prs is None else pick_merged(prs, _branch_created(root, branch))
+
+
+def merge_state(root: Path, state: dict) -> str | None:
+    """'merged', 'merged #N', 'awaiting' or 'unknown' for a shipped feature; None before ship or once abandoned."""
+    if state.get("abandoned") or not approval_valid(state, "ship"):
+        return None
+    branch = state.get("branch") or ""
+    tip = git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}") if branch else None
+    ref = _base_ref(root, state.get("base") or default_base(root))
+    if tip and ref and _had_own_commits(root, branch, state.get("base")) \
+            and git(root, "merge-base", "--is-ancestor", tip, ref) is not None:
+        return "merged"
+    prs = _gh_pr_lookup(root, branch, timeout=4) if branch else None
+    if prs is None:
+        return "unknown"
+    n = pick_merged(prs, _branch_created(root, branch))
+    return f"merged #{n}" if n else "awaiting"
 
 
 def _had_own_commits(root: Path, branch: str, base: str | None = None) -> bool:
@@ -1434,7 +1457,7 @@ def cmd_new(a) -> None:
                       "track": a.track, "phase": phase(state)}))
 
 
-def _status(s: dict, root: Path) -> dict:
+def _status(s: dict, root: Path, merge: bool = False) -> dict:
     gates = {}
     for ph in PHASES:
         a = s.get("approvals", {}).get(ph)
@@ -1445,6 +1468,8 @@ def _status(s: dict, root: Path) -> dict:
            "base": s.get("base"), "phase": phase(s), "gates": gates,
            "evidence": s.get("approvals", {}).get("build", {}).get("evidence"), "rationale": why,
            "progress": vault_tail(s, "progress"), "spend": spend(root, s)}
+    if merge and (m := merge_state(root, s)):
+        out["merge"] = m
     if not why and out["phase"] != "done":
         out["flags"] = ["no track rationale: record one with `sdlc.py vault note progress \"rationale: ...\"`"]
     return out
@@ -1457,9 +1482,10 @@ def cmd_status(a) -> None:
         _feature_or_die(root)
     if not s:
         print(json.dumps({"active": None, "branch": current_branch(root),
-                          "features": [_status(f, root) for f in all_features(root)[-5:]]}, indent=2))
+                          "features": [_status(f, root, merge=True) for f in all_features(root)[-5:]]},
+                         indent=2))
         return
-    print(json.dumps(_status(s, root), indent=2))
+    print(json.dumps(_status(s, root, merge=True), indent=2))
 
 
 def cmd_approve(a) -> None:

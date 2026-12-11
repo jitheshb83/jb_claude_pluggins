@@ -1,4 +1,7 @@
 """Conformance, generated PR body and merge marker (AI-DLC part C1)."""
+import argparse
+import contextlib
+import io
 import json
 import os
 import unittest
@@ -462,6 +465,121 @@ class ShipGateTest(Feature):
         self.pr.write_text("Just words\n")
         r = self.ship()
         self.assertEqual(r.returncode, 0, r.stderr)
+
+
+MERGED = [{"number": 12, "state": "MERGED", "mergedAt": "2999-01-01T00:00:00Z"}]
+
+
+class MergeTest(Feature):
+    def setUp(self):
+        super().setUp()
+        (self.d / "review.md").write_text("# Review\n## Verdict: PASS\n")
+        self.set_approvals("spec", "plan", "build", "review", "ship")
+        self.branch = "feature/thing"
+
+    def merge_state(self):
+        return sdlc.merge_state(self.repo, sdlc.load(self.d / "state.json"))
+
+    def merge_into_main(self, delete_branch=False):
+        sh(self.repo, "git", "checkout", "-q", "main")
+        sh(self.repo, "git", "merge", "-q", "--no-edit", self.branch)
+        sh(self.repo, "git", "push", "-q", "origin", "main")
+        if delete_branch:
+            sh(self.repo, "git", "branch", "-D", "-q", self.branch)
+        else:
+            sh(self.repo, "git", "checkout", "-q", self.branch)
+
+    def lookup(self, **kw):
+        patcher = mock.patch.object(sdlc, "_gh_pr_lookup", **kw)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def test_pr_number_via_lookup(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        self.lookup(return_value=MERGED)
+        self.assertEqual(self.merge_state(), "merged #12")
+
+    def test_contained_with_own_commits_is_merged(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        self.merge_into_main()
+        self.lookup(side_effect=AssertionError("gh must not be called"))
+        self.assertEqual(self.merge_state(), "merged")
+
+    def test_branch_without_own_commits_is_not_merged(self):
+        log = sh(self.repo, "git", "reflog", "show", "--format=%gs", f"refs/heads/{self.branch}").stdout
+        self.assertEqual(log.strip(), "branch: Created from HEAD")
+        mocked = self.lookup(return_value=[])
+        self.assertEqual(self.merge_state(), "awaiting")
+        mocked.assert_called_once()
+
+    def test_awaiting(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        self.lookup(return_value=[{"number": 3, "state": "OPEN"}])
+        self.assertEqual(self.merge_state(), "awaiting")
+
+    def test_unknown_on_lookup_failure(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        self.lookup(return_value=None)
+        self.assertEqual(self.merge_state(), "unknown")
+
+    def test_unknown_without_gh(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        with mock.patch.dict(os.environ, {"SDLC_NO_GH": "1"}):
+            self.assertEqual(self.merge_state(), "unknown")
+
+    def test_deleted_branch_ref_uses_lookup(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        self.merge_into_main(delete_branch=True)
+        self.lookup(return_value=MERGED)
+        self.assertEqual(self.merge_state(), "merged #12")
+
+    def test_abandoned_has_no_merge(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        self.set_state(abandoned={"at": "t", "note": "n"})
+        self.lookup(side_effect=AssertionError("gh must not be called"))
+        self.assertIsNone(self.merge_state())
+
+    def test_unshipped_has_no_merge(self):
+        s = sdlc.load(self.d / "state.json")
+        del s["approvals"]["ship"]
+        sdlc.save(s)
+        self.lookup(side_effect=AssertionError("gh must not be called"))
+        self.assertIsNone(self.merge_state())
+
+    def in_repo(self, fn, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(sdlc.Path, "cwd", return_value=self.repo):
+            fn(argparse.Namespace(**dict(zip(("phase", "note", "evidence", "pr"), args))))
+        return json.loads(out.getvalue())
+
+    def test_approve_output_has_no_merge_and_no_gh_call(self):
+        s = sdlc.load(self.d / "state.json")
+        del s["approvals"]["ship"]
+        sdlc.save(s)
+        self.run_conformance()
+        cli(self.repo, "pr-body", "--write")
+        self.lookup(side_effect=AssertionError("gh must not be called"))
+        out = self.in_repo(sdlc.cmd_approve, "ship", "", None, None)
+        self.assertNotIn("merge", out)
+        self.assertEqual(out["gates"]["ship"], "approved")
+
+    def test_status_queries_only_done_features(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        s = sdlc.load(self.d / "state.json")
+        del s["approvals"]["ship"]
+        sdlc.save(s)
+        mocked = self.lookup(return_value=[])
+        out = self.in_repo(sdlc.cmd_status)
+        self.assertNotIn("merge", out)
+        mocked.assert_not_called()
+        self.set_approvals("spec", "plan", "build", "review", "ship")
+        feats = self.in_repo(sdlc.cmd_status)["features"]
+        self.assertEqual([f["merge"] for f in feats], ["awaiting"])
+        mocked.assert_called_once()
+
+    def test_cli_status_shows_unknown_with_gh_disabled(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        self.assertEqual(json.loads(cli(self.repo, "status").stdout)["features"][-1]["merge"], "unknown")
 
 
 class FixtureTest(Repo):
