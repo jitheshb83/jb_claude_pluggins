@@ -15,6 +15,20 @@
       "at": "2026-12-11T22:12:55+01:00",
       "note": "user: Approve; nits to builder (Recommended)",
       "sha256": "948c5096be5c91a3ac5493727476e2a6f76ed9155246f44ae33bedd8c588f2e5"
+    },
+    "build": {
+      "at": "2026-12-11T23:32:38+01:00",
+      "note": "",
+      "evidence": "review fixes 772bb61: python3 -m unittest discover -s plugins/jb-sdlc-plugin/tests -q: 325 passed, 1 skipped (builder and spot-check rerun); mutation checks: removing code_dirty and the recomputation block each fail the new tests; grep sdlc-reviewer empty; check-diagrams clean (syntax only)"
+    },
+    "review": {
+      "at": "2026-12-11T23:38:07+01:00",
+      "note": "2 important and 3 nit fixed, remaining nits deferred to C2",
+      "sha256": "ab1d661507b1abf792e444555d4971025c1cb2795a3c5ae10f31803da0e040da"
+    },
+    "ship": {
+      "at": "2026-12-11T23:38:33+01:00",
+      "note": ""
     }
   },
   "council": true,
@@ -62,6 +76,22 @@
     {
       "at": "2026-12-11T23:17:23+01:00",
       "event": "reopened build: review fixes: the 5 judge must-fix items (user approved)"
+    },
+    {
+      "at": "2026-12-11T23:32:38+01:00",
+      "event": "approved build"
+    },
+    {
+      "at": "2026-12-11T23:37:54+01:00",
+      "event": "council review: APPROVE (round 2)"
+    },
+    {
+      "at": "2026-12-11T23:38:07+01:00",
+      "event": "approved review"
+    },
+    {
+      "at": "2026-12-11T23:38:33+01:00",
+      "event": "approved ship"
     }
   ],
   "verdicts": {
@@ -73,11 +103,11 @@
       "sha256": "948c5096be5c91a3ac5493727476e2a6f76ed9155246f44ae33bedd8c588f2e5"
     },
     "review": {
-      "round": 1,
-      "verdict": "REVISE",
+      "round": 2,
+      "verdict": "APPROVE",
       "track": "full",
-      "at": "2026-12-11T23:16:55+01:00",
-      "head": "69a2569215a3d89d410d4a8a1c810728889d3267"
+      "at": "2026-12-11T23:37:54+01:00",
+      "head": "772bb6174075bd27e17a436c9f9df16e70d57f14"
     }
   }
 }

@@ -71,3 +71,53 @@ Must-fix:
 - X4 plugins/jb-sdlc-plugin/scripts/sdlc.py:1182 `AC2 - 3 cases` is read as a range AC2-AC3; require the second bound to be `AC<m>` (the existing range test at plugins/jb-sdlc-plugin/tests/test_conformance.py:84-87 still passes) and add a negative case.
 Dropped (uncited):
 - none
+
+## Round 2 (delta)
+
+### Seat A
+Lens: correctness
+| # | severity | ref | finding |
+|---|---|---|---|
+| 1 | nit | `plugins/jb-sdlc-plugin/scripts/sdlc.py:1173,1182` | Fixes X3 and X4 are minimal one-regex changes; `python3 -m unittest test_conformance` passes (76 tests). |
+| 2 | nit | `plugins/jb-sdlc-plugin/scripts/sdlc.py:1274-1281` | The C1 and C2 tests are not vacuous: each mutation (dropping `code_dirty`, deleting the recomputation, returning None for `ConformanceError`) fails a named test; popping the council key in the test is needed. |
+| 3 | nit | `plugins/jb-sdlc-plugin/scripts/sdlc.py:1364-1366` | X1 is fixed: `pr-body --write` exits on a missing or blank pr.md, the symlink check runs first; disabling the guard fails the test. |
+| 4 | nit | `plugins/jb-sdlc-plugin/README.md:132,235` | Every assumption that `--write` creates the file is updated; the README wrapping at :235 is cosmetic. |
+| 5 | nit | `plugins/jb-sdlc-plugin/scripts/sdlc.py:1173` | `1. AC2`, `3) AC4`, `12. **AC7**` match; `1.5 AC3`, `1 AC2` and `plain 5. AC9` do not. |
+| 6 | nit | `plugins/jb-sdlc-plugin/scripts/sdlc.py:1182` | `AC2 - 3 cases` gives AC2 only; `AC2-AC4` and the en-dash form still expand; bare `AC2-4` now reads as AC2 alone (intended). |
+Seat verdict: APPROVE
+
+### Seat B
+Lens: security/privacy
+| # | severity | ref | finding |
+|---|---|---|---|
+| 1 | nit | `plugins/jb-sdlc-plugin/scripts/sdlc.py:1363-1370` | The refusal closes the section-only pr.md created by `--write`; a hand-written section-only file still passes the ship gate, as before the delta. |
+| 2 | nit | `plugins/jb-sdlc-plugin/scripts/sdlc.py:1361-1365` | No gap in the refusal: a dangling symlink, a missing, empty or whitespace-only file all exit before any write. |
+| 3 | nit | `plugins/jb-sdlc-plugin/scripts/sdlc.py:1173` | The `parse_acs` change can only add required AC ids, so it fails closed. |
+| 4 | nit | `plugins/jb-sdlc-plugin/scripts/sdlc.py:1182` | Requiring `AC` on the second bound only shrinks the covered set, so it fails closed. |
+| 5 | nit | `git diff HEAD -- docs` | No new leak or gate bypass; state.json holds only a build approval with a test command and counts. |
+Seat verdict: APPROVE
+
+### Seat C
+Lens: tests/QA
+| # | severity | ref | finding |
+|---|---|---|---|
+| 1 | nit | `plugins/jb-sdlc-plugin/tests/test_conformance.py:276-278` | C1 closed: the mutant dropping `code_dirty` fails `test_uncommitted_code_after_generation_refused`; the `s.pop("council")` preamble deserves a comment. |
+| 2 | nit | `plugins/jb-sdlc-plugin/tests/test_conformance.py:285-307` | C2 closed: deleting the recomputation block fails three tests, each asserting a specific stderr string. |
+| 3 | nit | `plugins/jb-sdlc-plugin/tests/test_conformance.py:78-79` | X3 closed; one equivalent mutant survives (`\d+[.)]` to `\d+`), harmless. |
+| 4 | nit | `plugins/jb-sdlc-plugin/tests/test_conformance.py:91-93` | X4 closed; reverting the regex fails the negative test. |
+| 5 | nit | `plugins/jb-sdlc-plugin/tests/test_conformance.py:429-441` | X1 closed; `if False:` on the guard fails all three subtests. |
+| 6 | nit | `plugins/jb-sdlc-plugin/tests/test_conformance.py:473-475,615-616,706-709` | The three tests that now seed pr.md still exercise the replace and append path and the ship-gate comparison. |
+| 7 | nit | `cd plugins/jb-sdlc-plugin/tests && python3 -m unittest test_conformance -q` | Unmodified repo: 76 tests OK; mutations ran in a scratch copy only. |
+Seat verdict: APPROVE
+
+### Seat D
+Lens: simplicity/cost
+| # | severity | ref | finding |
+|---|---|---|---|
+| 1 | nit | `plugins/jb-sdlc-plugin/scripts/sdlc.py:1173,1182` | X3 and X4 are one regex tweak each, no new helper. |
+| 2 | nit | `plugins/jb-sdlc-plugin/scripts/sdlc.py:1363-1369` | No dead code left by removing the create path. |
+| 3 | nit | `plugins/jb-sdlc-plugin/skills/sdlc-ship/SKILL.md:36` | The skill line grew by one useful clause and could be re-wrapped. |
+| 4 | nit | `plugins/jb-sdlc-plugin/README.md:235-236` | The README parenthetical repeats the table row at :132; minor. |
+| 5 | nit | `plugins/jb-sdlc-plugin/tests/test_conformance.py:275-306` | The new tests add about 6.5 s of the 61 s module run. |
+| 6 | nit | `plugins/jb-sdlc-plugin/tests/test_conformance.py:429-452` | The edits stayed in scope: only sdlc.py, README, sdlc-ship SKILL.md and test_conformance.py changed. |
+Seat verdict: APPROVE
