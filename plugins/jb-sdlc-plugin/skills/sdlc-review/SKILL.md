@@ -1,6 +1,6 @@
 ---
 name: sdlc-review
-description: SDLC phase 4. Independent review of the feature branch against its plan and spec. Every track gets the sdlc-reviewer agent (Sonnet, high effort, fresh context); the full track adds the code-review skill, and security-review when relevant. Results go into review.md with a PASS or FAIL verdict. Use when the active SDLC feature is in the review phase, or the user asks to review the feature before shipping.
+description: SDLC phase 4. Independent review of the feature branch against its plan and spec. Every track gets the sdlc-reviewer agent (model/effort per `sdlc.py route reviewer`, fresh context); the full track adds the code-review skill, and security-review when relevant. Results go into review.md with a PASS or FAIL verdict. Use when the active SDLC feature is in the review phase, or the user asks to review the feature before shipping.
 ---
 
 # Phase 4: Review

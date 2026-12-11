@@ -6,7 +6,7 @@ session's git hooks (push, commit, base-branch moves), drift detection after eve
 state-integrity checks. This gate only adds what those can't see before a tool runs:
 
 Edit/Write/MultiEdit/NotebookEdit
-  docs/sdlc/*/state.json, docs/sdlc/*/vault/**, .git/sdlc-*/** -> always refused; only sdlc.py writes them
+  docs/sdlc/*/state.json, docs/sdlc/*/vault/**, .git/sdlc-*/** -> refused to edit tools; only sdlc.py writes them
   code outside docs/sdlc        -> refused until the branch's spec+plan are approved
 Bash (pattern checks, not a shell parser; a plain `git -C <dir> push|commit` is judged on <dir>)
   git push (plain, not forced, not to main/master), gh pr create|new, gh release create|new
@@ -118,7 +118,7 @@ def mask_quotes(text: str) -> str:
 
 def path_block(path: Path) -> str | None:
     """Why an Edit/Write to `path` must be refused, or None."""
-    if ".git" in path.parts and (path.name.startswith("sdlc-") or "sdlc-vault" in path.parts):
+    if ".git" in (ps := [p.casefold() for p in path.parts]) and (ps[-1].startswith("sdlc-") or "sdlc-vault" in ps):
         return f"{path.name} is SDLC gate state in the git dir; only sdlc.py (and `sdlc.py vault log`) writes it."
     root = sdlc.repo_root(path)
     if not root:

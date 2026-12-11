@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """SubagentStop / Stop hook for jb-sdlc-plugin: the activity and cost ledger.
 
-SubagentStop  one record per subagent run, from agent_transcript_path
+SubagentStop  one record per subagent run, from agent_transcript_path (byte-offset mark per transcript,
+              so a resumed agent's earlier messages aren't recounted)
 Stop          one record for the coordinator's usage since the last Stop, from transcript_path
-              (byte-offset mark per session; only messages after the feature was created)
+              (byte-offset mark per session; only messages on the feature's branch after it was created)
+
+Records are tagged with the phase at the time the hook ran (turn end).
 
 Records go to <git-common-dir>/sdlc-vault/<feature>/activity.jsonl and hold only the KEYS below:
 metadata, never prompts or output text. Usage is summed once per message.id, because one API
@@ -13,6 +16,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -48,10 +52,11 @@ def read_lines(path: Path, offset: int = 0) -> tuple[list[dict], int]:
     return out, offset + end
 
 
-def summarize(lines: list[dict], seen: dict, since: dt.datetime | None = None, main: bool = False) -> dict:
+def summarize(lines: list[dict], seen: dict, since: dt.datetime | None = None, main: bool = False,
+              branch: str | None = None) -> dict:
     stamps, msgs = [], []
     for e in lines:
-        if main and e.get("isSidechain"):
+        if main and e.get("isSidechain") or branch and e.get("gitBranch") != branch:
             continue
         t = _ts(e.get("timestamp"))
         if since and (t is None or t < since):
@@ -84,15 +89,46 @@ def record(root: Path, feat: dict, kind: str, agent, status: str, s: dict) -> No
     sdlc.append_activity(root, feat, {k: rec.get(k) for k in KEYS})
 
 
-def on_subagent(root: Path, feat: dict, event: dict) -> None:
-    p = event.get("agent_transcript_path")
+def delta(d: Path, key: str, path: Path, since: dt.datetime | None = None, **kw) -> dict:
+    """Usage in `path` since its mark under `key` in marks.json, advancing the mark."""
     try:
-        lines, _ = read_lines(Path(p)) if p else ([], 0)
-        status = "ok"
-    except OSError:
-        lines, status = [], "no_transcript"
+        marks = json.loads((d / MARKS).read_text())
+    except (OSError, ValueError):
+        marks = {}
+    marks = marks if isinstance(marks, dict) else {}
+    mark = marks.get(key) if isinstance(marks.get(key), dict) else {}
+    offset = mark.get("offset", 0) if isinstance(mark.get("offset"), int) else 0
+    hw = _ts(mark.get("hw")) if mark.get("hw") else None
+    if offset > path.stat().st_size:
+        # replaced or truncated: kept ids cover only the last KEEP_IDS, so also skip lines up to the high water
+        offset = 0
+        if hw:
+            since = max(since, hw + dt.timedelta(microseconds=1)) if since else hw + dt.timedelta(microseconds=1)
+    lines, offset = read_lines(path, offset)
+    seen = dict.fromkeys(mark.get("ids") or [])
+    s = summarize(lines, seen, since, **kw)
+    hw = max([t for e in lines if (t := _ts(e.get("timestamp")))] + ([hw] if hw else []), default=None)
+    marks[key] = {"offset": offset, "ids": list(seen)[-KEEP_IDS:], "hw": hw.isoformat() if hw else None}
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / f"{MARKS}.{os.getpid()}.tmp"
+    tmp.write_text(json.dumps(marks))
+    os.replace(tmp, d / MARKS)
+    return s
+
+
+def on_subagent(root: Path, feat: dict, event: dict) -> None:
+    p, d = event.get("agent_transcript_path"), sdlc.ledger_dir(root, feat)
+    if not d:
+        return
+    s, status = summarize([], {}), "no_transcript"
+    if isinstance(p, str) and p:
+        path = Path(p).expanduser()
+        try:
+            s, status = delta(d, f"agent:{path}", path), "ok"
+        except OSError:
+            pass
     agent = event.get("agent_type")
-    record(root, feat, "agent", agent if isinstance(agent, str) else None, status, summarize(lines, {}))
+    record(root, feat, "agent", agent if isinstance(agent, str) else None, status, s)
 
 
 def on_stop(root: Path, feat: dict, event: dict) -> None:
@@ -100,25 +136,9 @@ def on_stop(root: Path, feat: dict, event: dict) -> None:
     d = sdlc.ledger_dir(root, feat)
     if not p or not d:
         return
-    marks_file = d / MARKS
-    try:
-        marks = json.loads(marks_file.read_text())
-    except (OSError, ValueError):
-        marks = {}
-    mark = marks.get(sid) if isinstance(marks, dict) and isinstance(marks.get(sid), dict) else {}
-    offset = mark.get("offset", 0) if isinstance(mark.get("offset"), int) else 0
-    path = Path(p)
-    if offset > path.stat().st_size:
-        offset = 0  # the transcript was replaced
-    lines, offset = read_lines(path, offset)
-    seen = dict.fromkeys(mark.get("ids") or [])
-    s = summarize(lines, seen, since=_ts(feat.get("created")), main=True)
+    s = delta(d, sid, Path(p).expanduser(), _ts(feat.get("created")), main=True, branch=feat.get("branch"))
     if s["messages"]:
         record(root, feat, "coordinator", "coordinator", "ok", s)
-    marks = marks if isinstance(marks, dict) else {}
-    marks[sid] = {"offset": offset, "ids": list(seen)[-KEEP_IDS:]}
-    d.mkdir(parents=True, exist_ok=True)
-    marks_file.write_text(json.dumps(marks))
 
 
 def main() -> None:

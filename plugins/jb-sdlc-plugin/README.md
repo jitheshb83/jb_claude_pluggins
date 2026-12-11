@@ -165,28 +165,36 @@ file re-opens its gate and every gate after it.
 - **Ledger.** `hooks/ledger.py` appends records to
   `<git-dir>/sdlc-vault/<feature>/activity.jsonl`, which is never committed.
   Each record holds only the time, phase, agent, model, duration, status, the
-  four token counts and the cost. Usage is counted once per `message.id`, and
+  four token counts and the cost; `phase` is the phase when the hook ran (turn end).
+  Usage is counted once per `message.id`, and
   usage missing from a transcript is `null`, never estimated. `vault log
   "<event>"` adds an event, and `vault cost` prints totals overall, per phase
-  and per agent. Tokens are the sum of input, output, cache-write and
-  cache-read tokens.
+  and per agent. `tokens` is the sum of all four counts; `budget_tokens_used`
+  is input + output + cache-write, without cache reads, and is what
+  `budget_tokens` is compared against. `status` shows both.
 - **Routing.** `sdlc.py route <role> [--track]` prints `{agent, model, effort,
   max_turns}` from the `ROUTES` table in `sdlc.py`. Models are aliases only.
   Only the full-track judge runs on `opus`, at `medium` effort.
 - **Config.** `~/.claude/sdlc.json` (or the path in `SDLC_CONFIG`) is
-  optional. Without prices, cost is `null`. Without a budget, nothing asks.
+  optional. A `price_per_mtok` key prices every model id that contains it
+  (case-insensitive, longest key wins). A model without a price makes the
+  record's cost `null`, never estimated; messages with no usage at all
+  (`<synthetic>`) are skipped. Without a budget, nothing asks.
   Example, with made-up numbers:
 
 ```json
 {"price_per_mtok": {"sonnet": {"input": 2, "output": 10, "cache_creation": 2.5, "cache_read": 0.2}},
- "budget_tokens": {"lite": 2000000, "full": 8000000},
+ "budget_tokens": {"lite": 500000, "full": 2000000},
  "budget_usd": {"lite": 5, "full": 20}}
 ```
 
   When the ledger reaches a track's budget, the gate asks before the next
   Agent spawn, showing the spend against the budget.
-- **Privacy.** The vault and the ledger hold metadata only, never prompts,
-  outputs, balances or transactions.
+- **Privacy.** The ledger stores metadata only, never prompts or outputs.
+  `vault note` is free text, so the rule is on the writer: notes must never
+  contain balances, transactions, loan or employer figures, prompts or
+  outputs. The gate refuses edit tools on vault and ledger files; Bash is
+  not gated, since deliberate evasion is outside the threat model.
 
 ## Rules the kit enforces
 

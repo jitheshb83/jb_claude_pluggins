@@ -1,6 +1,6 @@
 ---
 name: sdlc-build
-description: SDLC phase 3. Delegates the approved plan.md to sdlc-builder agents (Sonnet, test-first, isolated contexts). It runs independent plan lanes in parallel, each in its own git worktree, then merges them and runs the integration suite. It handles BLOCKED decisions with the user and records passing-test evidence to close the build gate. Use when the active SDLC feature is in the build phase, or the user asks to implement, build or code the planned feature.
+description: SDLC phase 3. Delegates the approved plan.md to sdlc-builder agents (model/effort per `sdlc.py route builder`, test-first, isolated contexts). It runs independent plan lanes in parallel, each in its own git worktree, then merges them and runs the integration suite. It handles BLOCKED decisions with the user and records passing-test evidence to close the build gate. Use when the active SDLC feature is in the build phase, or the user asks to implement, build or code the planned feature.
 ---
 
 # Phase 3: Build
@@ -8,8 +8,8 @@ description: SDLC phase 3. Delegates the approved plan.md to sdlc-builder agents
 Build starts only once the user has approved `plan.md`. The hook enforces
 this, and nothing in this phase pushes or merges into the base.
 
-Building is where most tokens go, so it runs on Sonnet, which costs half as
-much as Opus per token, inside builder subagents. The main session only
+Building is where most tokens go, so it runs inside builder subagents, with the
+model/effort per `sdlc.py route builder`. The main session only
 coordinates. If plan.md defines parallel lanes, the builders run at the same
 time.
 

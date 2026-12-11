@@ -12,10 +12,10 @@ The workflow has five gated phases, one skill each. This skill decides the
 
 | Phase | Skill | Runs on | Produces | Gate |
 |---|---|---|---|---|
-| spec (full only) | `sdlc-spec` | session model; `sdlc-scout` on Haiku to locate code | `spec.md` | **User** approves |
-| plan | `sdlc-plan` | session model at `effort: high`; `sdlc-scout` on Haiku | `plan.md` | **User** approves |
-| build | `sdlc-build` | `sdlc-builder` on **Sonnet**, isolated context | code, tests, commits | Tests green, evidence recorded |
-| review | `sdlc-review` | `sdlc-reviewer` on Sonnet at `effort: high`, plus `code-review` on the full track | `review.md` | `Verdict: PASS` |
+| spec (full only) | `sdlc-spec` | session model; `sdlc-scout` (model/effort per `sdlc.py route scout`) to locate code | `spec.md` | **User** approves |
+| plan | `sdlc-plan` | session model at `effort: high`; `sdlc-scout` (model/effort per `sdlc.py route scout`) | `plan.md` | **User** approves |
+| build | `sdlc-build` | `sdlc-builder` (model/effort per `sdlc.py route builder`), isolated context | code, tests, commits | Tests green, evidence recorded |
+| review | `sdlc-review` | `sdlc-reviewer` (model/effort per `sdlc.py route reviewer`), plus `code-review` on the full track | `review.md` | `Verdict: PASS` |
 | ship | `sdlc-ship` | session model at `effort: low` | local commit + `pr.md` | **User** confirms each push and PR; the SDLC never merges |
 
 ## 1. Size the task first: this is the biggest cost lever
@@ -23,7 +23,7 @@ The workflow has five gated phases, one skill each. This skill decides the
 | Track | Use when | Ceremony |
 |---|---|---|
 | **quick** | One file, an obvious change and no behaviour ambiguity: a typo, a config value, a rename, a dependency bump. | No SDLC files, but **still a plan and an approval**. State the change in 2–4 lines (file, edit, how it will be verified, with evidence for anything claimed about current code) and get an explicit yes. Then do it, run the tests, and commit locally on a fresh branch. |
-| **lite** (default) | A clear request: about 5 files or fewer, no new dependency, no schema or data migration, no auth, token or money-math change. | One `plan.md` holding the acceptance criteria, one user approval, a Sonnet build and a single reviewer pass. |
+| **lite** (default) | A clear request: about 5 files or fewer, no new dependency, no schema or data migration, no auth, token or money-math change. | One `plan.md` holding the acceptance criteria, one user approval, one build and a single reviewer pass. |
 | **full** | Any one of: ambiguous requirements, a new module or subsystem, a schema or data migration, auth/tokens/MCP tool exposure, **money, loan or amortization calculations**, packaging/codesigning, cross-repo work, or more than about 5 files. | Separate spec and plan approvals, a reviewer pass plus `code-review` (high), and `security-review` when relevant. |
 
 State the track and one line of reasoning in one sentence. If the user
@@ -49,6 +49,7 @@ The main session coordinates. Phase work that a subagent can do goes to one.
   and pass its `model` and `effort` to the Agent call. Don't hard-code models.
 - Record findings and decisions with `$SDLC vault note <context|decisions|progress> "<one line>"`.
   The gate refuses direct edits to `vault/`. `$SDLC vault show` reloads it after `/clear`.
+  Notes hold metadata only: never balances, transactions, loan or employer figures, prompts or outputs.
 - A hook records each agent's tokens in a local ledger. `$SDLC vault cost` and
   `status` show the spend. If the gate asks before a spawn, the budget in
   `~/.claude/sdlc.json` is spent: tell the user the figure and let them decide.
@@ -96,7 +97,7 @@ These rules hold for every track, quick included:
 - **One model per phase, no flip-flopping.** The prompt cache is per
   model, so every switch re-reads the whole context uncached. Heavy phases
   run in their own subagents, which have their own small, cached contexts.
-- **Locate code with `sdlc-scout`** (Haiku), never the built-in Explore,
+- **Locate code with `sdlc-scout`** (model/effort per `sdlc.py route scout`), never the built-in Explore,
   which runs on Opus. Read only the files the scout points at.
 - **Keep bulky output out of the main context.** Tests run inside
   `sdlc-builder` and come back as a summary. In the main session, use quiet
@@ -104,7 +105,7 @@ These rules hold for every track, quick included:
 - **Keep artifacts short.** They are re-read in later phases: a spec is
   about one page and a plan fits on one screen.
 - **Spend on judgment.** Plan at high effort and review at high effort.
-  Typing out code goes on Sonnet at medium. Use `max` only when the user
+  Typing out code takes the builder route. Use `max` only when the user
   asks.
 
 ## 5. Output discipline: don't pay for tokens nobody needs

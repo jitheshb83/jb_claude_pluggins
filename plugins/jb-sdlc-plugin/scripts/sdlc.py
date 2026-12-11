@@ -589,7 +589,7 @@ def vault_note(state: dict, kind: str, text: str) -> Path:
 
 TOKEN_KEYS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 PRICE_KEYS = dict(zip(TOKEN_KEYS, ("input", "output", "cache_creation", "cache_read")))
-ALIASES = ("haiku", "sonnet", "opus")
+BUDGET_KEYS = TOKEN_KEYS[:3]  # cache reads dominate the total at a tenth of the input price, so they aren't budgeted
 
 
 def load_config() -> dict:
@@ -603,11 +603,15 @@ def load_config() -> dict:
 
 
 def cost_usd(messages: list[dict], prices: dict) -> Decimal | None:
-    """Sum of tokens x price_per_mtok of each message's alias; None when any price is unknown."""
+    """Sum of tokens x price_per_mtok of the longest price key in each model id; None when any price is unknown.
+    Messages with no usage at all (`<synthetic>`) are skipped."""
     total = Decimal(0)
-    for m in messages or [None]:
-        model = str((m or {}).get("model") or "")
-        rate = (prices or {}).get(next((a for a in ALIASES if a in model), ""))
+    msgs = [m for m in messages or [] if not (isinstance(m.get("usage"), dict)
+                                              and not any(m["usage"].get(k) for k in TOKEN_KEYS))]
+    for m in msgs or [None]:
+        model = str((m or {}).get("model") or "").casefold()
+        keys = [k for k in (prices or {}) if k and k.casefold() in model]
+        rate = prices[max(keys, key=len)] if keys else None
         use = (m or {}).get("usage")
         if not isinstance(rate, dict) or not isinstance(use, dict):
             return None
@@ -634,12 +638,14 @@ def ledger_records(root: Path, state: dict) -> list[dict]:
 
 
 def _sum(records: list[dict]) -> dict:
-    acc: dict = {"runs": len(records), "tokens": 0, **{k: 0 for k in TOKEN_KEYS}, "cost_usd": None}
+    acc: dict = {"runs": len(records), "tokens": 0, **{k: 0 for k in TOKEN_KEYS}, "budget_tokens_used": 0,
+                 "cost_usd": None}
     for r in records:
         for k in TOKEN_KEYS:
             n = r.get(k) if isinstance(r.get(k), int) else 0
             acc[k] += n
             acc["tokens"] += n
+            acc["budget_tokens_used"] += n if k in BUDGET_KEYS else 0
         try:
             if r.get("cost_usd") is not None:
                 acc["cost_usd"] = (acc["cost_usd"] or Decimal(0)) + Decimal(str(r["cost_usd"]))
@@ -669,17 +675,20 @@ def budget(root: Path, state: dict, totals: dict | None = None) -> dict:
         v = cfg.get(key)
         v = v.get(track) if isinstance(v, dict) else None
         return v if isinstance(v, (int, Decimal)) and not isinstance(v, bool) else None
-    return {"tokens": total["tokens"], "budget_tokens": limit("budget_tokens"),
-            "cost_usd": total["cost_usd"], "budget_usd": limit("budget_usd")}
+    tokens, usd = limit("budget_tokens"), limit("budget_usd")
+    return {**{k: total[k] for k in ("tokens", *TOKEN_KEYS, "budget_tokens_used", "cost_usd")},
+            "budget_tokens": None if tokens is None else int(tokens),
+            "budget_usd": None if usd is None else Decimal(usd)}
 
 
 def spend(root: Path, state: dict) -> dict:
     b = budget(root, state)
-    out = {"tokens": b["tokens"], "cost_usd": b["cost_usd"]}
+    out = {k: b[k] for k in ("tokens", *TOKEN_KEYS, "budget_tokens_used", "cost_usd")}
     if b["budget_tokens"] is not None:
-        out.update(budget_tokens=b["budget_tokens"], tokens_left=max(0, b["budget_tokens"] - b["tokens"]))
+        out.update(budget_tokens=b["budget_tokens"],
+                   tokens_left=max(0, b["budget_tokens"] - b["budget_tokens_used"]))
     if b["budget_usd"] is not None:
-        out["budget_usd"] = str(b["budget_usd"])
+        out["budget_usd"] = f"{b['budget_usd']:f}"
         if b["cost_usd"] is not None:
             out["usd_left"] = str(max(Decimal(0), b["budget_usd"] - Decimal(b["cost_usd"])))
     return out
@@ -697,10 +706,10 @@ def over_budget(cwd: Path) -> str | None:
     if not s or s.get("_corrupt") or s.get("_missing"):
         return None
     b = budget(root, s)
-    if b["budget_tokens"] is not None and b["tokens"] >= b["budget_tokens"]:
-        spent = f"spent {b['tokens']} of {b['budget_tokens']} tokens"
+    if b["budget_tokens"] is not None and b["budget_tokens_used"] >= b["budget_tokens"]:
+        spent = f"spent {b['budget_tokens_used']} of {b['budget_tokens']} tokens (cache reads excluded)"
     elif b["budget_usd"] is not None and b["cost_usd"] is not None and Decimal(b["cost_usd"]) >= b["budget_usd"]:
-        spent = f"spent ${b['cost_usd']} of ${b['budget_usd']}"
+        spent = f"spent ${b['cost_usd']} of ${b['budget_usd']:f}"
     else:
         return None
     return (f"SDLC budget for '{s['title']}' ({s.get('track', 'full')} track): {spent}. Allow to spawn this "
@@ -1055,7 +1064,7 @@ def _status(s: dict, root: Path) -> dict:
            "base": s.get("base"), "phase": phase(s), "gates": gates,
            "evidence": s.get("approvals", {}).get("build", {}).get("evidence"), "rationale": why,
            "progress": vault_tail(s, "progress"), "spend": spend(root, s)}
-    if not why:
+    if not why and out["phase"] != "done":
         out["flags"] = ["no track rationale: record one with `sdlc.py vault note progress \"rationale: ...\"`"]
     return out
 
@@ -1067,7 +1076,7 @@ def cmd_status(a) -> None:
         _feature_or_die(root)
     if not s:
         print(json.dumps({"active": None, "branch": current_branch(root),
-                          "features": [_status(f, root) for f in all_features(root)][-5:]}, indent=2))
+                          "features": [_status(f, root) for f in all_features(root)[-5:]]}, indent=2))
         return
     print(json.dumps(_status(s, root), indent=2))
 
