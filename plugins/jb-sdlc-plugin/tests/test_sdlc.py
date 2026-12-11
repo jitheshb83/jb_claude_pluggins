@@ -872,6 +872,14 @@ class TestDriftAndState(Repo):
         self.assertEqual(r.returncode, 2)
         self.assertIn("deleted", cli(self.repo, "status", check=False).stderr)
 
+    def test_conformance_md_is_not_editable(self):
+        cli(self.repo, "new", "Conf")
+        d = self.status()["dir"]
+        for tool in ("Write", "Edit"):
+            for name in ("conformance.md", "Conformance.MD"):
+                r = gate(self.repo, tool, {"file_path": str(self.repo / d / name)})
+                self.assertEqual(r.returncode, 2, (tool, name))
+
 
 class TestFourthReview(Repo):
     def blocked(self, cmd):

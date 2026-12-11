@@ -4,7 +4,7 @@ import os
 import unittest
 from unittest import mock
 
-from test_sdlc import Repo, cli, sdlc, sh
+from test_sdlc import CLI, Repo, cli, sdlc, sh
 
 SPEC = "# Spec\n## Acceptance criteria\n- AC1: given a, then b\n- AC2: given c, then d\n## Decisions\n- none\n"
 PLAN = ("# Plan\n## Changes\n| File | Change |\n|---|---|\n| `app.py` | tweak x |\n"
@@ -204,6 +204,100 @@ class AcceptTest(Feature):
         r = self.run_conformance("--accept", "again", check=False)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("nothing to accept", r.stderr)
+
+
+class GateTest(Feature):
+    def setUp(self):
+        super().setUp()
+        self.commit(**{"app.py": "x = 2\n"})
+
+    def approve_through_build(self):
+        s = sdlc.load(self.d / "state.json")
+        at = sdlc.now()
+        s["approvals"] = {"spec": {"at": at, "note": "u", "sha256": sdlc.sha(self.d / "spec.md")},
+                          "plan": {"at": at, "note": "u", "sha256": sdlc.sha(self.d / "plan.md")},
+                          "build": {"at": at, "note": "", "evidence": "tests ok"}}
+        sdlc.save(s)
+        (self.d / "review.md").write_text("# Review\n## Verdict: PASS\n")
+
+    def approve_review(self, *args):
+        self.approve_through_build()
+        return cli(self.repo, "approve", "review", *args, check=False)
+
+    def test_missing_file_refused(self):
+        r = self.approve_review()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("sdlc.py conformance", r.stderr)
+
+    def test_clean_run_is_approved(self):
+        self.run_conformance()
+        r = self.approve_review()
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_deleted_file_refused(self):
+        self.run_conformance()
+        (self.d / "conformance.md").unlink()
+        self.assertIn("conformance.md", self.approve_review().stderr)
+
+    def test_code_commit_after_generation_refused(self):
+        self.run_conformance()
+        self.commit(**{"app.py": "x = 3\n"})
+        r = self.approve_review()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("regenerate", r.stderr)
+        self.run_conformance()
+        self.assertEqual(self.approve_review().returncode, 0)
+
+    def test_docs_only_commit_keeps_binding(self):
+        self.run_conformance()
+        self.commit(**{"docs/sdlc/note.md": "n\n"})
+        r = self.approve_review()
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_unplanned_file_refused_with_the_fixes(self):
+        self.commit(**{"other.py": "1\n"})
+        self.run_conformance()
+        r = self.approve_review()
+        self.assertNotEqual(r.returncode, 0)
+        for needle in ("unplanned: other.py", "--accept", "re-plan"):
+            self.assertIn(needle, r.stderr)
+        self.run_conformance("--accept", "fine")
+        self.assertEqual(self.approve_review().returncode, 0)
+
+    def test_stored_gaps_refuse_even_after_plan_fix(self):
+        self.commit(**{"other.py": "1\n"})
+        self.run_conformance()
+        (self.d / "plan.md").write_text(PLAN.replace("`app.py` | tweak x |", "`app.py`, `other.py` | tweak x |"))
+        r = self.approve_review()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("regenerate", r.stderr)
+        self.run_conformance()
+        self.assertEqual(self.approve_review().returncode, 0)
+
+    def test_malicious_head_in_state_refused(self):
+        self.run_conformance()
+        s = sdlc.load(self.d / "state.json")
+        s["conformance_run"]["head"] = "--output=pwned.txt"
+        sdlc.save(s)
+        r = self.approve_review()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse((self.repo / "pwned.txt").exists())
+
+    def test_legacy_feature_unaffected(self):
+        s = sdlc.load(self.d / "state.json")
+        del s["conformance"]
+        sdlc.save(s)
+        self.assertEqual(self.approve_review().returncode, 0)
+
+    def test_council_note_error_comes_first(self):
+        self.approve_through_build()
+        s = sdlc.load(self.d / "state.json")
+        head = sh(self.repo, "git", "rev-parse", "HEAD").stdout.strip()
+        s["verdicts"] = {"review": {"round": 3, "verdict": "ESCALATED", "track": "full", "head": head, "at": sdlc.now()}}
+        sdlc.save(s)
+        r = sh(self.repo, "python3", str(CLI), "approve", "review", check=False)
+        self.assertIn("--note", r.stderr)
+        self.assertNotIn("conformance", r.stderr)
 
 
 class FixtureTest(Repo):

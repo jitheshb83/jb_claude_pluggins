@@ -1240,6 +1240,29 @@ def render_conformance(state: dict, an: dict) -> str:
     return "\n".join([*lines, "", "## Gaps", *([f"- {g}" for g in gaps] or ["None"])]) + "\n"
 
 
+def conformance_gate(root: Path, state: dict) -> str | None:
+    """Why `approve review` lacks a usable conformance.md, or None."""
+    fix = ("regenerate it with `sdlc.py conformance`; for gaps change the code or re-plan, and for unplanned "
+           "files `sdlc.py conformance --accept \"<user's words>\"`")
+    run = state.get("conformance_run")
+    if not isinstance(run, dict) or not (state["_dir"] / CONFORMANCE_FILE).exists():
+        return f"conformance.md is missing: run `sdlc.py conformance` ({fix})"
+    head = run.get("head")
+    if not isinstance(head, str) or not _HEX40.fullmatch(head):
+        return f"state.json holds an invalid conformance head: {fix}"
+    if code_dirty(root) or git(root, "diff", "--quiet", head, "HEAD", "--", ".", f":!{SDLC_DIR}") is None:
+        return f"the code changed since conformance.md was generated at {head[:8]}: {fix}"
+    gaps = _open_gaps([g for g in run.get("gaps") or [] if isinstance(g, str)], state)
+    if not gaps:
+        try:
+            gaps = _open_gaps(analyze_conformance(root, state)["gaps"], state)
+        except ConformanceError as e:
+            return f"conformance can't be checked: {e}"
+    if gaps:
+        return "conformance has gaps:\n    " + "\n    ".join(gaps) + f"\n  {fix}"
+    return None
+
+
 def cmd_conformance(a) -> None:
     root = _root_or_die()
     s = _feature_or_die(root)
@@ -1413,6 +1436,10 @@ def cmd_approve(a) -> None:
                 sys.exit(f"sdlc: not ready to approve: {why}")
             if s["verdicts"]["review"]["verdict"] != "APPROVE" and not (a.note or "").strip():
                 sys.exit("sdlc: the review council escalated: --note is required, quoting the user's decision.")
+        if ph == "review" and s.get("conformance"):
+            why = conformance_gate(root, s)
+            if why:
+                sys.exit(f"sdlc: not ready to approve: {why}")
         entry["sha256"] = sha(f)
     if ph == "build":
         if not a.evidence:
