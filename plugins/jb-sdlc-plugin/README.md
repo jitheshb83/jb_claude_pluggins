@@ -220,10 +220,8 @@ flowchart LR
 
 After the code council, `sdlc.py conformance` writes `conformance.md` in the
 feature dir. The script writes it and the hook refuses edits to it. It
-holds file names, AC ids, verdicts and cost figures only:
-
-the AC-to-test and file-to-plan tables and the `## Gaps` section are in
-the file's own headings.
+holds file names, AC ids, verdicts and cost figures only; its own headings
+give the AC-to-test table, the file-to-plan table and `## Gaps`.
 
 Matching is by name, not behaviour. A Changes row matches a file by its exact
 path, or a directory ending in `/` with two or more segments; there are no

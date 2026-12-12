@@ -839,6 +839,9 @@ class DocsTest(unittest.TestCase):
                       " ".join(accept.split()))
         conf = readme.split("## Conformance and the PR body")[1].split("## Cost and models")[0]
         self.assertNotIn("one row per file changed outside `docs/sdlc/`", conf)
+        self.assertNotIn("cost figures only: the AC-to-test", conf)
+        self.assertIn("It holds file names, AC ids, verdicts and cost figures only; its own headings give "
+                      "the AC-to-test table, the file-to-plan table and `## Gaps`.", conf)
         privacy = readme.split("- **Privacy.**")[1].split("## Components")[0]
         self.assertIn("The one exception is the seat input files", privacy)
         self.assertIn("**C2: hardening** (0.6.1, shipped)", readme)
