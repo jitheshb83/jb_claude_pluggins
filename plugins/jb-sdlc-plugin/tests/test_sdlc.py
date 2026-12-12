@@ -66,6 +66,8 @@ def council_fixture(cwd, ph):
 def cli(cwd, *args, check=True):
     if args[:1] == ("new",) and "--why" not in args:
         args = (*args, "--why", "app.py:1 one file, no risk triggers")
+    if args[:1] == ("new",) and "--mode" not in args:
+        args = (*args, "--mode", "auto")
     fixture = os.environ.get("SDLC_TEST_NO_COUNCIL_FIXTURE") != "1"
     if fixture and args[:2] in (("approve", "plan"), ("approve", "review")):
         council_fixture(cwd, args[1])
@@ -2114,6 +2116,141 @@ class TestV2Layers(Repo):
 
     def test_gate_is_small(self):
         self.assertLess(len(GATE.read_text().splitlines()), 260)
+
+
+class TestModes(Repo):
+    def setUp(self):
+        super().setUp()
+        for k in ("SDLC_TEST_NO_COUNCIL_FIXTURE", "SDLC_TEST_KEEP_CONFORMANCE"):
+            patcher = mock.patch.dict(os.environ, {k: "1"})
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def state(self):
+        return json.loads((self.feature_dir() / "state.json").read_text())
+
+    def economy(self, title="Small tweak", *args):
+        return cli(self.repo, "new", title, "--mode", "economy", *args, check=False)
+
+    def test_mode_is_required_stored_and_announced(self):
+        r = sh(self.repo, sys.executable, str(CLI), "new", "Thing", "--why", "app.py:1 one file", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--mode", r.stderr)
+        out = json.loads(self.economy().stdout)
+        self.assertEqual(out["mode"], "economy")
+        self.assertEqual(self.state()["mode"], "economy")
+        self.assertEqual(self.status()["mode"], "economy")
+        self.assertTrue(any("economy" in h["event"] for h in self.state()["history"]))
+        self.assertIn("economy", route(self.repo, "continue").stdout)
+        st = sdlc.load(self.feature_dir() / "state.json")
+        st.pop("mode")
+        sdlc.save(st)
+        self.assertEqual(self.status()["mode"], "auto")
+        self.assertIn("auto", route(self.repo, "continue").stdout)
+
+    def test_economy_skips_plan_council_and_conformance(self):
+        self.economy()
+        d = self.feature_dir()
+        (d / "plan.md").write_text(GOOD_PLAN_NODIAG)
+        cli(self.repo, "approve", "plan", "--note", "user: ok")
+        self.assertNotIn("verdicts", self.state())
+        (self.repo / "app.py").write_text("x = 2\n")
+        sh(self.repo, "git", "commit", "-qam", "fix: x")
+        cli(self.repo, "approve", "build", "--evidence", "pytest: 1 passed")
+        (d / "review.md").write_text("# Review\n## Verdict: PASS\n")
+        r = cli(self.repo, "approve", "review", check=False)
+        self.assertIn("council", r.stderr)
+        self.assertNotIn("conformance", r.stderr)
+        council_fixture(self.repo, "review")
+        cli(self.repo, "approve", "review")
+        self.assertEqual(self.state()["verdicts"]["review"]["mode"], "economy")
+        self.assertNotIn("conformance_run", self.state())
+        self.assertEqual(self.status()["gates"]["review"], "approved")
+
+    def test_economy_still_needs_note_and_pass(self):
+        self.economy()
+        d = self.feature_dir()
+        (d / "plan.md").write_text(GOOD_PLAN_NODIAG)
+        self.assertIn("--note", cli(self.repo, "approve", "plan", check=False).stderr)
+        cli(self.repo, "approve", "plan", "--note", "user: ok")
+        cli(self.repo, "approve", "build", "--evidence", "pytest: 1 passed")
+        (d / "review.md").write_text("# Review\n## Verdict: FAIL\n")
+        self.assertIn("Verdict: PASS", cli(self.repo, "approve", "review", check=False).stderr)
+
+    def test_economy_needs_ack_on_full_or_risky_and_in_track_switch(self):
+        self.assertIn("--ack", self.economy("Plain", "--track", "full").stderr)
+        self.assertIn("--ack", self.economy("Fix amortization rounding").stderr)
+        self.assertIn("--ack", cli(self.repo, "new", "Rotate it", "--mode", "economy", "--why",
+                                   "auth.py:1 token refresh", check=False).stderr)
+        r = self.economy("Fix amortization rounding", "--ack", "user: cheap run is fine")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.state()["ack"], "user: cheap run is fine")
+        self.assertTrue(any("user: cheap run is fine" in h["event"] for h in self.state()["history"]))
+
+    def test_ack_rejects_amounts_and_ibans(self):
+        for bad in ("NO9386011117947 ok", "ok, 5000 kr", "ok $12", "ok 1 200,50 EUR"):
+            r = self.economy("Loan label", "--ack", bad)
+            self.assertNotEqual(r.returncode, 0, bad)
+            self.assertIn("amounts or IBANs", r.stderr)
+        self.assertNotEqual(self.economy("Loan label", "--ack", " ").returncode, 0)
+        self.economy()
+        r = cli(self.repo, "mode", "auto", "--note", "ok for 5000 kr", check=False)
+        self.assertIn("amounts or IBANs", r.stderr)
+
+    def test_track_switch_to_full_needs_ack_and_checks_before_changing_state(self):
+        self.economy()
+        d = self.feature_dir()
+        (d / "plan.md").write_text(GOOD_PLAN_NODIAG)
+        cli(self.repo, "approve", "plan", "--note", "user: ok")
+        r = cli(self.repo, "track", "full", check=False)
+        self.assertIn("--ack", r.stderr)
+        self.assertEqual((self.state()["track"], self.status()["gates"]["plan"]), ("lite", "approved"))
+        cli(self.repo, "track", "full", "--ack", "user: stay economy")
+        self.assertEqual(self.state()["track"], "full")
+        self.assertEqual(self.state()["ack"], "user: stay economy")
+
+    def test_mode_switch_rules_and_verdict_is_mode_bound(self):
+        cli(self.repo, "new", "Thing", "--mode", "auto")
+        self.assertIn("--note", cli(self.repo, "mode", "economy", check=False).stderr)
+        self.assertIn("already", cli(self.repo, "mode", "auto", "--note", "x", check=False).stderr)
+        cli(self.repo, "mode", "economy", "--note", "user: go cheap")
+        self.assertEqual(self.state()["mode"], "economy")
+        (self.feature_dir() / "plan.md").write_text(GOOD_PLAN_NODIAG)
+        cli(self.repo, "approve", "plan", "--note", "user: ok")
+        (self.repo / "app.py").write_text("x = 2\n")
+        sh(self.repo, "git", "commit", "-qam", "fix: x")
+        cli(self.repo, "approve", "build", "--evidence", "pytest: 1 passed")
+        (self.feature_dir() / "review.md").write_text("# Review\n## Verdict: PASS\n")
+        council_fixture(self.repo, "review")
+        self.assertEqual(self.state()["verdicts"]["review"]["mode"], "economy")
+        cli(self.repo, "mode", "auto", "--note", "user: full review after all")
+        self.assertEqual(self.state()["mode"], "auto")
+        self.assertIn("council", cli(self.repo, "approve", "review", check=False).stderr)
+        r = cli(self.repo, "mode", "economy", "--note", "back", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("plan is approved", r.stderr)
+
+    def test_council_gate_rejects_other_mode_and_reads_missing_mode_as_auto(self):
+        d = Path(self.tmp.name) / "feat"
+        d.mkdir()
+        (d / "plan.md").write_text("plan\n")
+        v = {"verdict": "APPROVE", "track": "lite", "sha256": sdlc.sha(d / "plan.md")}
+        st = {"track": "lite", "mode": "auto", "_dir": d, "verdicts": {"plan": dict(v)}}
+        self.assertIsNone(sdlc.council_gate(self.repo, st, "plan"))
+        st["verdicts"]["plan"]["mode"] = "economy"
+        self.assertIn("economy", sdlc.council_gate(self.repo, st, "plan"))
+
+    def test_route_follows_mode(self):
+        self.economy()
+        role = lambda *a: json.loads(cli(self.repo, "route", *a).stdout)
+        seat = role("seat")
+        self.assertEqual((seat["model"], seat["effort"], seat["lenses"]), ("sonnet", "low", ["correctness"]))
+        b = role("builder")
+        self.assertEqual((b["model"], b["effort"]), ("sonnet", "low"))
+        self.assertEqual(role("scout"), sdlc.ROUTES["scout"]["lite"])
+        self.assertEqual(role("judge"), sdlc.ROUTES["judge"]["lite"])
+        self.assertEqual(role("seat", "--mode", "auto", "--track", "lite"), sdlc.ROUTES["seat"]["lite"])
+        self.assertEqual(role("seat", "--mode", "economy", "--track", "full")["lenses"], ["correctness"])
 
 
 class TestFinalReview(Repo):

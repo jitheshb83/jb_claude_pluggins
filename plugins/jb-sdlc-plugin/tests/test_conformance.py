@@ -874,6 +874,27 @@ class FlowTest(KeepFlag):
         self.assertEqual((shipped["phase"], shipped["merge"]), ("done", "unknown"))
 
 
+class EconomyShipTest(KeepFlag):
+    def test_ship_check_and_pr_body_in_economy(self):
+        cli(self.repo, "new", "Thing", "--mode", "economy", "--ack", "user: cheap is fine")
+        d = self.feature_dir()
+        (d / "plan.md").write_text(LITE_PLAN)
+        cli(self.repo, "approve", "plan", "--note", "user: go")
+        (self.repo / "app.py").write_text("x = 2\n")
+        sh(self.repo, "git", "commit", "-qam", "fix: x")
+        cli(self.repo, "approve", "build", "--evidence", "pytest: 1 passed")
+        (d / "review.md").write_text("# Review\n## Verdict: PASS\n")
+        cli(self.repo, "approve", "review")
+        (d / "pr.md").write_text("Fixes x.\n")
+        self.assertIn("pr-body --write", cli(self.repo, "approve", "ship", check=False).stderr)
+        body = cli(self.repo, "pr-body", "--write").stdout
+        self.assertIn("mode: economy", body)
+        self.assertIn("user: cheap is fine", body)
+        self.assertIn("conformance: skipped", body)
+        self.assertIn("mode: economy", (d / "pr.md").read_text())
+        cli(self.repo, "approve", "ship")
+
+
 class FixtureTest(Repo):
     def test_cli_new_clears_flag_unless_kept(self):
         cli(self.repo, "new", "Thing")

@@ -52,7 +52,47 @@ ROUTES = {
              "full": _r("sdlc-seat", "sonnet", "high", 40, LENSES["full"])},
     "judge": {"lite": _r("sdlc-judge", "sonnet", "high", 20), "full": _r("sdlc-judge", "opus", "medium", 20)},
 }
+# Economy overrides seat and builder only; scout and judge keep their lite entries.
+ECONOMY = {"seat": _r("sdlc-seat", "sonnet", "low", 40, ["correctness"]),
+           "builder": _r("sdlc-builder", "sonnet", "low", 120)}
+MODES = ("economy", "auto")
 SDLC_DIR = Path("docs") / "sdlc"
+RISK = re.compile(r"\b(?:money|loan|amortiz|amortis|auth|token|secret|migrat|schema|codesign|notariz|iban)", re.I)
+_SENSITIVE = re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,}[A-Z0-9]{0,3}\b"
+                        r"|\d[\d.,\s]*\s?(?:kr|nok|eur|usd|sek|dkk|gbp)\b|[€$£]\s?\d|\d\s?[€$£]", re.I)
+
+
+def mode_of(state: dict) -> str:
+    m = state.get("mode")
+    return m if m in MODES else "auto"  # features from before modes ran the full gates
+
+
+def council_on(state: dict, ph: str) -> bool:
+    return bool(state.get("council")) and not (mode_of(state) == "economy" and ph == "plan")
+
+
+def conformance_on(state: dict) -> bool:
+    return bool(state.get("conformance")) and mode_of(state) != "economy"
+
+
+def seats_needed(track: str, mode: str) -> int:
+    return 1 if mode == "economy" else len(LENSES[track])
+
+
+def clean_words(text: str | None, what: str) -> str:
+    t = " ".join((text or "").split())
+    if _SENSITIVE.search(t):
+        sys.exit(f"sdlc: {what} must not contain amounts or IBANs: paraphrase the user's words without them.")
+    return t
+
+
+def ack_or_die(ack: str | None, track: str, text: str) -> str:
+    """The user's recorded OK for economy on a full track or a risky subject; '' when none is needed."""
+    words = clean_words(ack, "--ack")
+    if not words and (track == "full" or RISK.search(text)):
+        sys.exit("sdlc: economy on the full track or on risky work (money, loan, auth, token, secret, migration, "
+                 "schema, codesign, IBAN) needs --ack with the user's words: ask them first.")
+    return words
 
 
 # --------------------------------------------------------------------- git
@@ -1075,7 +1115,7 @@ def _table_rows(part: str) -> list[list[str]] | None:
     return [[c.strip() for c in ln.strip("|").split("|")] for ln in lines[sep + 1:] if not _TABLE_SEP.match(ln)]
 
 
-def parse_round(text: str, track: str) -> tuple[dict, list[str]]:
+def parse_round(text: str, track: str, mode: str = "auto") -> tuple[dict, list[str]]:
     """Check the highest '## Round N' of a council file; returns ({round, judge, verdict}, errors)."""
     heads = list(re.finditer(r"(?m)^## Round (\d+)\b.*$", text))
     if not heads:
@@ -1088,6 +1128,7 @@ def parse_round(text: str, track: str) -> tuple[dict, list[str]]:
     if n > MAX_ROUNDS:
         errs.append(f"round {n} is above the cap of {MAX_ROUNDS}: escalate to the user instead")
     seats, judge = {}, None
+    eco = mode == "economy"
     parts = re.split(r"(?m)^### +(.+)$", body)
     for head, part in zip(parts[1::2], parts[2::2]):
         sm = re.match(r"seat ([a-d])\b", head.strip(), re.I)
@@ -1098,7 +1139,7 @@ def parse_round(text: str, track: str) -> tuple[dict, list[str]]:
         else:  # its rows would otherwise go unchecked
             errs.append(f"unknown heading '### {head.strip()}' in round {n}: use ### Seat A-D or ### Judge")
     dropped, jv = "", None
-    if judge is not None:
+    if judge is not None and not eco:
         jm = re.search(_VERDICT.format("judge"), judge)
         jv = jm.group(1).upper() if jm else None
         if not jv:
@@ -1109,12 +1150,13 @@ def parse_round(text: str, track: str) -> tuple[dict, list[str]]:
         mm = re.search(r"(?im)^\W*must-fix\b[^:\n]*:?", pre)
         errs += [f"judge must-fix item cites no path:line or `command`: {it[:60]}"
                  for it in _items(pre[mm.end():] if mm else "") if not EVIDENCE_REF.search(it)]
-    flagged = False
+    flagged = revised = False
     for label, part in sorted(seats.items()):
         vm = re.search(_VERDICT.format("seat"), part)
         if not vm:
             errs.append(f"seat {label} has no 'Seat verdict: APPROVE|REVISE' line")
         flagged |= bool(vm and vm.group(1).lower() == "revise")
+        revised |= bool(vm and vm.group(1).lower() == "revise")
         rows = _table_rows(part)
         if rows is None:
             errs.append(f"seat {label}: the findings table has no |---| line")
@@ -1129,13 +1171,15 @@ def parse_round(text: str, track: str) -> tuple[dict, list[str]]:
             if not EVIDENCE_REF.search(" | ".join(cells[2:-1])) and not dropped_here:
                 errs.append(f"seat {label} finding {cells[0]} is important but cites no path:line or `command`; "
                             f"the judge must list it under 'Dropped (uncited)'")
-    need = len(LENSES[track])
+    need = seats_needed(track, mode)
     if len(seats) < need:
         errs.append(f"round {n} has {len(seats)} seat(s); the {track} track needs {need} (### Seat A, B, ...)")
-    if flagged and judge is None:
+    if flagged and judge is None and not eco:
         errs.append("a seat said REVISE or raised an important finding, so the round needs a '### Judge' section")
+    if eco:  # no judge: the seat's verdict is the round's
+        jv = "REVISE" if revised else None
     verdict = "APPROVE" if jv in (None, "APPROVE") else ("ESCALATED" if n >= MAX_ROUNDS else "REVISE")
-    return {"round": n, "judge": judge is not None, "verdict": verdict}, errs
+    return {"round": n, "judge": judge is not None and not eco, "verdict": verdict}, errs
 
 
 def code_dirty(root: Path) -> bool:
@@ -1149,6 +1193,9 @@ def council_gate(root: Path, state: dict, ph: str) -> str | None:
         got = f"the council verdict is {v.get('verdict')}" if isinstance(v, dict) else "no council verdict"
         return f"{got}: run the {ph} council, then `sdlc.py council record {ph}` (see {COUNCIL_REF})"
     track = state.get("track", "full")
+    if v.get("mode", "auto") != mode_of(state):
+        return (f"the council verdict was recorded in {v.get('mode', 'auto')} mode, not {mode_of(state)}: run the "
+                f"{ph} council and `sdlc.py council record {ph}`")
     if v.get("track") != track:
         return (f"the council verdict was recorded on the {v.get('track')} track, not {track}: run the {track} "
                 f"council and `sdlc.py council record {ph}`")
@@ -1199,7 +1246,7 @@ def council_proof(root: Path, state: dict, ph: str, judged: bool) -> list[str]:
         return n
     track = state.get("track", "full")
     subject = "plan.md" if ph == "plan" else "the code"
-    errs, seats, need = [], runs("sdlc-seat"), len(LENSES[track])
+    errs, seats, need = [], runs("sdlc-seat"), seats_needed(track, mode_of(state))
     if seats < need:
         errs.append(f"the ledger shows {seats} sdlc-seat run(s) in the {ph} phase since {subject} last changed "
                     f"or the last round ({since.isoformat()}); the {track} track needs {need}")
@@ -1376,7 +1423,9 @@ PR_HEADING = "## Council and cost"
 
 def pr_body_lines(state: dict) -> list[str]:
     """The council, conformance and accepted-deviation lines: what `approve ship` compares. Metadata only."""
-    out = []
+    out = [f"- mode: {mode_of(state)}"]
+    if state.get("ack"):
+        out.append(f"- economy ack: {state['ack']}")
     for ph in COUNCIL_PHASES:
         v = (state.get("verdicts") or {}).get(ph)
         if isinstance(v, dict):
@@ -1388,7 +1437,7 @@ def pr_body_lines(state: dict) -> list[str]:
         what = f"{len(gaps)} gap(s): " + "; ".join(gaps) if gaps else "no gaps"
         out.append(f"- conformance: {what} at head {str(run.get('head'))[:8]}")
     else:
-        out.append("- conformance: not run")
+        out.append("- conformance: skipped (economy)" if mode_of(state) == "economy" else "- conformance: not run")
     if _accepted(state):
         out.append("- accepted by user, not in the plan: " + ", ".join(sorted(_accepted(state))))
     return out
@@ -1469,6 +1518,7 @@ def cmd_new(a) -> None:
     if not EVIDENCE_REF.search(why):
         sys.exit("sdlc: --why must cite evidence for the track (file count, risk triggers) as path:line "
                  "or a `command`.")
+    ack = ack_or_die(a.ack, a.track, f"{a.title} {why}") if a.mode == "economy" else ""
     slug = a.slug or slugify(a.title)
     branch = current_branch(root)
     base = a.base or (branch if branch in BASE_BRANCHES else default_base(root))
@@ -1511,17 +1561,20 @@ def cmd_new(a) -> None:
         (d / "spec.md").write_text(SPEC_TEMPLATE.format(title=a.title))
     else:
         (d / "plan.md").write_text(PLAN_LITE_TEMPLATE.format(title=a.title))
-    state = {"title": a.title, "slug": slug, "track": a.track, "branch": branch, "base": base,
+    state = {"title": a.title, "slug": slug, "track": a.track, "mode": a.mode, "branch": branch, "base": base,
              "created": now(), "approvals": {}, "council": True, "conformance": True,
-             "history": [{"at": now(), "event": "created"}, {"at": now(), "event": f"{RATIONALE}{why}"}],
+             "history": [{"at": now(), "event": "created"}, {"at": now(), "event": f"{RATIONALE}{why}"},
+                         {"at": now(), "event": f"mode {a.mode}" + (f": ack: {ack}" if ack else "")}],
              "_dir": d}
+    if ack:
+        state["ack"] = ack
     save(state)
     scaffold_vault(root, state)
     vault_note(state, "progress", f"track {a.track}: {why}")
     save_baseline(root, state)
     set_registry(root, branch, str(d.relative_to(root)))
     print(json.dumps({"dir": str(d.relative_to(root)), "branch": branch, "base": base,
-                      "track": a.track, "phase": phase(state)}))
+                      "track": a.track, "mode": a.mode, "phase": phase(state)}))
 
 
 def _status(s: dict, root: Path, merge: bool = False) -> dict:
@@ -1530,7 +1583,7 @@ def _status(s: dict, root: Path, merge: bool = False) -> dict:
         a = s.get("approvals", {}).get(ph)
         gates[ph] = "approved" if approval_valid(s, ph) else ("stale" if a else "open")
     why = rationale(s)
-    out = {"title": s["title"], "track": s.get("track", "full"),
+    out = {"title": s["title"], "track": s.get("track", "full"), "mode": mode_of(s),
            "dir": str(s["_dir"].relative_to(root)), "branch": s.get("branch"),
            "base": s.get("base"), "phase": phase(s), "gates": gates,
            "evidence": s.get("approvals", {}).get("build", {}).get("evidence"), "rationale": why,
@@ -1574,20 +1627,20 @@ def cmd_approve(a) -> None:
             errs = check_diagrams(f, require=diagram_required(s, ph)) + check_content(s, ph)
             if not (a.note or "").strip():
                 errs.append("--note is required: quote the user's approval of this exact file")
-            why = ph == "plan" and s.get("council") and council_gate(root, s, ph)
+            why = ph == "plan" and council_on(s, ph) and council_gate(root, s, ph)
             if why:
                 errs.append(why)
             if errs:
                 sys.exit("sdlc: not ready to approve:\n  " + "\n  ".join(errs))
         if ph == "review" and not re.search(r"(?im)^[#*\s]*verdict\W*pass\b", f.read_text()):
             sys.exit("sdlc: review.md has no 'Verdict: PASS' line — fix findings first.")
-        if ph == "review" and s.get("council"):
+        if ph == "review" and council_on(s, ph):
             why = council_gate(root, s, ph)
             if why:
                 sys.exit(f"sdlc: not ready to approve: {why}")
             if s["verdicts"]["review"]["verdict"] != "APPROVE" and not (a.note or "").strip():
                 sys.exit("sdlc: the review council escalated: --note is required, quoting the user's decision.")
-        if ph == "review" and s.get("conformance"):
+        if ph == "review" and conformance_on(s):
             why = conformance_gate(root, s)
             if why:
                 sys.exit(f"sdlc: not ready to approve: {why}")
@@ -1600,7 +1653,7 @@ def cmd_approve(a) -> None:
         pr_md = s["_dir"] / "pr.md"
         if not pr_md.exists() or not pr_md.read_text().strip():
             sys.exit(f"sdlc: write {pr_md.relative_to(root)} (the PR description) first.")
-        if s.get("conformance"):
+        if conformance_on(s) or mode_of(s) == "economy":
             why = pr_ship_check(s, pr_md.read_text())
             if why:
                 sys.exit(f"sdlc: {why}")
@@ -1632,6 +1685,40 @@ def cmd_reopen(a) -> None:
     print(json.dumps(_status(s, root), indent=2))
 
 
+def archive_councils(s: dict, tag: str) -> None:
+    for f in (s["_dir"] / f"council-{ph}.md" for ph in COUNCIL_PHASES):
+        if f.exists():  # archive, so the next council starts at round 1
+            n = 1
+            while f.with_name(f"{f.stem}.{tag}.{n}.md").exists():
+                n += 1
+            f.rename(f.with_name(f"{f.stem}.{tag}.{n}.md"))
+
+
+def cmd_mode(a) -> None:
+    root = _root_or_die()
+    s = _feature_or_die(root)
+    old = mode_of(s)
+    if old == a.mode:
+        sys.exit(f"sdlc: already in {a.mode} mode.")
+    note = clean_words(a.note, "--note")
+    if not note:
+        sys.exit("sdlc: switching mode needs --note with the user's words.")
+    if a.mode == "economy" and approval_valid(s, "plan"):
+        sys.exit("sdlc: the plan is approved, so auto can't drop to economy: the plan council it relied on "
+                 "can't be skipped retroactively. Finish in auto.")
+    ack = ack_or_die(a.ack, s.get("track", "full"), f"{s['title']} {rationale(s) or ''}") \
+        if a.mode == "economy" else clean_words(a.ack, "--ack")
+    s["mode"] = a.mode
+    if ack:
+        s["ack"] = ack
+    s.pop("verdicts", None)  # a verdict from the other mode must not carry over
+    archive_councils(s, old)
+    s.setdefault("history", []).append({"at": now(), "event": f"mode -> {a.mode}: {note}"
+                                        + (f"; ack: {ack}" if ack else "")})
+    save(s)
+    print(json.dumps(_status(s, root), indent=2))
+
+
 def cmd_track(a) -> None:
     root = _root_or_die()
     s = _feature_or_die(root)
@@ -1641,28 +1728,28 @@ def cmd_track(a) -> None:
     if old not in TRACKS:
         sys.exit(f"sdlc: state.json has an unknown track '{old}'; ask the user to fix it by hand.")
     was_approved = approval_valid(s, "spec") and approval_valid(s, "plan")
+    note = clean_words(a.note, "--note")
+    ack = ack_or_die(a.ack, a.track, "") if mode_of(s) == "economy" and a.track == "full" else clean_words(a.ack, "--ack")
     if a.track == "lite":
-        if not (a.note or "").strip():
+        if not note:
             sys.exit("sdlc: dropping to lite removes the spec gate — needs --note with the user's words.")
     if was_approved:
         save_baseline(root, s, approved=False)
         for ph in PHASES[PHASES.index("plan"):]:
             s.get("approvals", {}).pop(ph, None)  # the lite plan must carry the ACs and be re-approved
     s["track"] = a.track
+    if ack:
+        s["ack"] = ack
     s.pop("verdicts", None)  # a council of the other track's size
-    for f in (s["_dir"] / f"council-{ph}.md" for ph in PHASES):
-        if f.exists():  # archive, so the new track's council starts at round 1
-            n = 1
-            while f.with_name(f"{f.stem}.{old}.{n}.md").exists():
-                n += 1
-            f.rename(f.with_name(f"{f.stem}.{old}.{n}.md"))
+    archive_councils(s, old)
     if a.track == "full":
         spec = s["_dir"] / "spec.md"
         if not spec.exists():
             spec.write_text(SPEC_TEMPLATE.format(title=s["title"]))
         for ph in PHASES:  # escalating re-opens everything: the spec now leads
             s.get("approvals", {}).pop(ph, None)
-    s.setdefault("history", []).append({"at": now(), "event": f"track -> {a.track}: {a.note or ''}"})
+    s.setdefault("history", []).append({"at": now(), "event": f"track -> {a.track}: {note}"
+                                        + (f"; ack: {ack}" if ack else "")})
     save(s)
     print(json.dumps(_status(s, root), indent=2))
 
@@ -1759,12 +1846,13 @@ def cmd_vault(a) -> None:
 
 
 def cmd_route(a) -> None:
-    track = a.track
-    if not track:
-        root = repo_root(Path.cwd())
-        s = active_feature(root) if root else None
-        track = (s or {}).get("track")
-    print(json.dumps(ROUTES[a.role][track or "lite"]))
+    root = repo_root(Path.cwd())
+    s = (active_feature(root) if root else None) or {}
+    track, mode = a.track or s.get("track"), a.mode or mode_of(s)
+    if mode == "economy" and a.role in ECONOMY:
+        print(json.dumps(ECONOMY[a.role]))
+    else:
+        print(json.dumps(ROUTES[a.role]["lite" if mode == "economy" else track or "lite"]))
 
 
 def _write_review_input(root: Path, s: dict, v: dict) -> None:
@@ -1826,7 +1914,9 @@ def cmd_council(a) -> None:
         sys.stdout.writelines(difflib.unified_diff(snap.read_text().splitlines(keepends=True), cur,
                                                    f"plan.md (round {v['round']})", "plan.md"))
         return
-    track = s.get("track", "full")
+    track, mode = s.get("track", "full"), mode_of(s)
+    if mode == "economy" and ph == "plan":
+        sys.exit("sdlc: economy mode has no plan council; `sdlc.py mode auto` brings it back.")
     if a.action == "override":
         if v.get("verdict") != "ESCALATED":
             sys.exit(f"sdlc: the {ph} council verdict is {v.get('verdict') or 'missing'}, not ESCALATED: "
@@ -1837,7 +1927,7 @@ def cmd_council(a) -> None:
     else:
         if not f.exists():
             sys.exit(f"sdlc: write {f.relative_to(root)} from the round template in {COUNCIL_REF} first.")
-        rnd, errs = parse_round(f.read_text(), track)
+        rnd, errs = parse_round(f.read_text(), track, mode)
         if rnd:
             errs += council_proof(root, s, ph, rnd["judge"])
         if rnd and not v and rnd["round"] != 1:
@@ -1859,7 +1949,7 @@ def cmd_council(a) -> None:
         errs.append(f"uncommitted changes outside {SDLC_DIR}: commit the code the council reviewed first")
     if errs:
         sys.exit("sdlc: council round not accepted:\n  " + "\n  ".join(errs))
-    entry = {"round": rnd["round"], "verdict": rnd["verdict"], "track": track, "at": now()}
+    entry = {"round": rnd["round"], "verdict": rnd["verdict"], "track": track, "mode": mode, "at": now()}
     if a.action == "override":
         entry["note"] = a.note.strip()
     if ph == "plan":
@@ -1892,11 +1982,18 @@ def main(argv: list[str] | None = None) -> None:
     n.add_argument("--slug")
     n.add_argument("--base")
     n.add_argument("--track", choices=TRACKS, default="lite")
+    n.add_argument("--mode", choices=MODES, required=True, help="economy: cheap and fast; auto: full councils, chained")
+    n.add_argument("--ack", help="the user's OK for economy on the full track or risky work")
     n.add_argument("--no-pull", action="store_true", help="skip `git pull --ff-only` of the base")
     n.add_argument("--why", required=True, help="track rationale with evidence (path:line or `command`)")
     tr = sub.add_parser("track", help="switch the active feature between lite and full")
     tr.add_argument("track", choices=TRACKS)
     tr.add_argument("--note", help="the user's words (required to drop to lite)")
+    tr.add_argument("--ack", help="the user's OK for an economy feature moving to full")
+    mo = sub.add_parser("mode", help="switch the active feature between economy and auto")
+    mo.add_argument("mode", choices=MODES)
+    mo.add_argument("--note", help="the user's words (required)")
+    mo.add_argument("--ack", help="the user's OK for economy on the full track or risky work")
     sub.add_parser("status", help="show the active feature for this branch")
     ap = sub.add_parser("approve", help="record a gate approval")
     ap.add_argument("phase", choices=PHASES)
@@ -1929,6 +2026,7 @@ def main(argv: list[str] | None = None) -> None:
     rt = sub.add_parser("route", help="print {agent, model, effort, max_turns} for a role")
     rt.add_argument("role", choices=list(ROUTES))
     rt.add_argument("--track", choices=TRACKS, help="default: the active feature's track, else lite")
+    rt.add_argument("--mode", choices=MODES, help="default: the active feature's mode, else auto")
     co = sub.add_parser("council", help="validate a council round and record its verdict")
     cs = co.add_subparsers(dest="action", required=True)
     cs.add_parser("record", help="check the latest round of council-<phase>.md and store the verdict") \
@@ -1942,7 +2040,7 @@ def main(argv: list[str] | None = None) -> None:
     ov.add_argument("--note", help="the user's words (required)")
     a = p.parse_args(argv)
     {"new": cmd_new, "status": cmd_status, "approve": cmd_approve,
-     "reopen": cmd_reopen, "track": cmd_track, "revert-drift": cmd_revert_drift, "abandon": cmd_abandon,
+     "reopen": cmd_reopen, "track": cmd_track, "mode": cmd_mode, "revert-drift": cmd_revert_drift, "abandon": cmd_abandon,
      "check-diagrams": cmd_check_diagrams, "check-branch": cmd_check_branch, "vault": cmd_vault,
      "route": cmd_route, "council": cmd_council, "conformance": cmd_conformance,
      "pr-body": cmd_pr_body}[a.cmd](a)
