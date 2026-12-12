@@ -8,7 +8,7 @@ Before you see a plan, and before the review gate, a council reviews it.
 
 - Read-only `sdlc-seat` agents (`Read`, `Grep`, `Glob`: no shell) run in
   parallel, one per lens.
-- An `sdlc-judge` reconciles them when they disagree.
+- An `sdlc-judge` agent reconciles them when they disagree.
 - Lenses, blocks, the round template and the round rules are in [references/council.md](../references/council.md).
 
 ```mermaid
