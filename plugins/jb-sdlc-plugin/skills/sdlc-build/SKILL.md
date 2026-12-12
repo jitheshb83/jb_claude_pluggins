@@ -26,7 +26,9 @@ For every builder call, pass:
 - the session's commit attribution lines
 - `model` and `effort` from `sdlc.py route builder` (high on the full track)
 
-Raise `effort` to `"high"` on the lite track when the lane touches money math or concurrency.
+Raise `effort` to `"high"` on the lite track when the lane touches money math or concurrency, except in economy mode, where the route's effort stays.
+
+In **auto** mode, once the build gate closes, go straight into `sdlc-review` without pausing.
 
 ## 1. Single builder
 

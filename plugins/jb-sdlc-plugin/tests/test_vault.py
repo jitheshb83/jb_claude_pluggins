@@ -14,7 +14,7 @@ import sdlc  # noqa: E402
 
 
 def raw_new(repo, *args):
-    return sh(repo, sys.executable, str(CLI), "new", *args, check=False)
+    return sh(repo, sys.executable, str(CLI), "new", *args, "--mode", "auto", check=False)
 
 
 class WhyTest(Repo):

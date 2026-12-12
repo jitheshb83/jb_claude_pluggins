@@ -233,6 +233,11 @@ class DocsTest(unittest.TestCase):
         agent_facing = ("references/council.md", "skills/sdlc-review/SKILL.md", "skills/sdlc/SKILL.md")
         self.assertLess(sum(words(read(p)) for p in agent_facing), BASELINE_WORDS)
 
+    def test_main_skill_size(self):
+        self.assertLessEqual(len(read("skills/sdlc/SKILL.md").encode()), 9500)
+        self.assertTrue((PLUGIN / "references" / "parallel.md").is_file())
+        self.assertIn("references/parallel.md", read("skills/sdlc/SKILL.md"))
+
     def test_docs_manifest(self):
         plugin = json.loads(read(".claude-plugin/plugin.json"))["description"]
         descriptions = [plugin]

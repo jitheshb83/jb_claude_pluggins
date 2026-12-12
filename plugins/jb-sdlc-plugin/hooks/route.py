@@ -43,13 +43,13 @@ def message(prompt: str, cwd: Path) -> str | None:
                 f"are blocked. Tell the user to fix or restore {feat['_dir'].name} — don't continue it.")
     if feat:
         return (f"[jb-sdlc] Branch '{feat['branch']}' has an active SDLC feature "
-                f"\"{feat['title']}\" ({feat.get('track', 'full')} track), phase: "
+                f"\"{feat['title']}\" ({feat.get('track', 'full')} track, {sdlc.mode_of(feat)} mode), phase: "
                 f"{sdlc.phase(feat)}. Continue it via the sdlc skill unless this prompt is unrelated.")
     if DEV_INTENT.search(prompt) and not QUESTION_ONLY.match(prompt):
         where = f" in {root.name}" if root else ""
         return (f"[jb-sdlc] This reads like a development task{where}. The user's standing "
                 f"preference is to run development work through the sdlc skill, which sizes it "
-                f"(quick / lite / full) and picks models per phase.")
+                f"(quick / lite / full), asks economy or auto, and picks models per phase.")
     return None
 
 

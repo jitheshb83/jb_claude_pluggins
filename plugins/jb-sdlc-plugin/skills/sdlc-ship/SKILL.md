@@ -43,6 +43,8 @@ such as `gh repo` or `gh gist`.
    - the build evidence line;
    - the session's PR attribution line.
 
+   Economy mode: the summary and the evidence line are enough.
+
    Leave out real financial figures.
 5. **Close the gate,** then **commit everything locally**, `docs/sdlc/<feature>/`
    included, ending the message with the session's attribution lines:

@@ -100,8 +100,8 @@ class CouncilBase(Repo):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def start(self, track="lite"):
-        cli(self.repo, "new", "Thing", "--track", track)
+    def start(self, track="lite", mode="auto"):
+        cli(self.repo, "new", "Thing", "--track", track, "--mode", mode)
         self.d = self.feature_dir()
         (self.d / "plan.md").write_text(GOOD_PLAN_NODIAG)
         self.ledger = self.repo / ".git" / "sdlc-vault" / self.d.name / "activity.jsonl"
@@ -123,6 +123,45 @@ class CouncilBase(Repo):
 
     def record(self, phase="plan"):
         return cli(self.repo, "council", "record", phase, check=False)
+
+
+class EconomyTest(CouncilBase):
+    def setUp(self):
+        super().setUp()
+        self.start(mode="economy")
+
+    def test_economy_review_needs_one_seat(self):
+        self.write_round(n=1, phase="review")
+        self.assertIn("needs 1", self.record("review").stderr)
+        (self.d / "council-review.md").write_text("# Council: review\n\n## Round 1\n\n" + seat("A"))
+        self.assertIn("ledger", self.record("review").stderr)
+        self.seed(seats=1, phase="review")
+        r = self.record("review")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        v = self.state()["verdicts"]["review"]
+        self.assertEqual((v["verdict"], v["mode"], v["round"]), ("APPROVE", "economy", 1))
+
+    def test_economy_seat_verdict_is_the_round_verdict_without_judge(self):
+        for n in (1, 2, 3):
+            self.seed(seats=1, phase="review")
+            self.write_round(seat("A", CITED, verdict="REVISE"), n=n, phase="review")
+            r = self.record("review")
+            self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.state()["verdicts"]["review"]["verdict"], "ESCALATED")
+
+    def test_economy_important_row_is_revise_even_if_seat_says_approve(self):
+        self.seed(seats=1, phase="review")
+        self.write_round(seat("A", CITED, verdict="APPROVE"), phase="review")
+        r = self.record("review")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.state()["verdicts"]["review"]["verdict"], "REVISE")
+
+    def test_economy_has_no_plan_council(self):
+        self.write_round(seat("A"))
+        self.seed(seats=1)
+        r = self.record("plan")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("economy", r.stderr)
 
 
 class RecordTest(CouncilBase):
