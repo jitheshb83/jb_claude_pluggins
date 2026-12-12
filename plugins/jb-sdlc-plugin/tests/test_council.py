@@ -76,7 +76,8 @@ class DocsTest(unittest.TestCase):
         self.assertNotIn("a `command` you ran", seat)
         for doc in ((PLUGIN / "skills" / "sdlc-review" / "SKILL.md"), (PLUGIN / "references" / "council.md")):
             text = doc.read_text()
-            for needle in ("council diff review --write", '> "$(dirname "$P")/review-tests.txt"', "umask 077"):
+            for needle in ("council diff review --write", '> "$(dirname "$P")/review-tests.txt"', "umask 077",
+                           '&& [ -n "$P" ] &&'):
                 self.assertIn(needle, text, f"{doc.name}: {needle}")
 
 

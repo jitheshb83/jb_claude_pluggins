@@ -40,8 +40,10 @@ each round) and names both in every seat brief. Run both in **one** Bash
 call, since the `P=$(...)` capture is lost between calls:
 
 ```bash
-P=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sdlc.py" council diff review --write)
-umask 077; rm -f "$(dirname "$P")/review-tests.txt"; <test command> 2>&1 | tail -n 200 > "$(dirname "$P")/review-tests.txt"
+P=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sdlc.py" council diff review --write) && [ -n "$P" ] && {
+  umask 077; rm -f "$(dirname "$P")/review-tests.txt"
+  <test command> 2>&1 | tail -n 200 > "$(dirname "$P")/review-tests.txt"
+}
 ```
 
 `council diff review --write` saves `review-input.diff` (`<base>...HEAD` before

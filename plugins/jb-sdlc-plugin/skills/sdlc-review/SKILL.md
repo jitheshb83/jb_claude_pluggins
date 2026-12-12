@@ -26,8 +26,10 @@ they work, and collect everything before step 4.
    inputs before spawning, in **one** Bash call (the `P=$(...)` capture is
    lost between calls):
    ```bash
-   P=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sdlc.py" council diff review --write)
-   umask 077; rm -f "$(dirname "$P")/review-tests.txt"; <test command> 2>&1 | tail -n 200 > "$(dirname "$P")/review-tests.txt"
+   P=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sdlc.py" council diff review --write) && [ -n "$P" ] && {
+     umask 077; rm -f "$(dirname "$P")/review-tests.txt"
+     <test command> 2>&1 | tail -n 200 > "$(dirname "$P")/review-tests.txt"
+   }
    ```
    The first file is `review-input.diff` (`<base>...HEAD` on round 1, the
    change since the recorded head after it) and the second is
