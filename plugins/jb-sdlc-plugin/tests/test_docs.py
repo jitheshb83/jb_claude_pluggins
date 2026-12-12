@@ -174,6 +174,9 @@ class DocsTest(unittest.TestCase):
             for frag in frags:
                 self.assertNotIn("{", frag)
                 self.assertIn(frag, source)
+        self.assertIn("refused — only a plain", readme)
+        self.assertNotIn("and you approve it.", norm(section(readme, "A worked example")))
+        self.assertNotIn("you run `approve`", read("docs/components.md"))
         for switch in ("SDLC_GATES", "SDLC_ALLOW_PUSH"):
             self.assertNotIn(switch, readme)
 

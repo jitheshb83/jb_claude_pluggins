@@ -16,7 +16,7 @@ Install, inside Claude Code:
 
 You need `python3` and `git`. `gh`, the GitHub command-line tool, is recommended.
 
-Then ask for work as usual, for example "fix the date parsing in import.py". A small hook sees a development request and points Claude at the `sdlc` skill. The skill sizes the task and walks it through the steps. Claude runs the kit's script for you. It also tells you the active feature and phase at the start of each prompt.
+Then ask for work as usual, for example "fix the date parsing in import.py". A small hook sees a development request and points Claude at the `sdlc` skill. The skill sizes the task and walks it through the steps. Claude runs the kit's script for you. The hook gives Claude the active feature and phase at each prompt; `python3 .../scripts/sdlc.py status` shows them to you.
 
 ## A worked example
 
@@ -24,14 +24,14 @@ Everything here is invented: the project, the files and the output.
 
 You ask: "Add a --dry-run flag to import.py, our small CSV import script."
 
-1. **Size.** Claude reads `import.py`, finds one file and no new dependency, and picks the lite [track](#glossary). It starts the feature, which creates a branch and the [feature directory](#glossary) `docs/sdlc/2026-12-12-add-dry-run-to-import/`.
+1. **Size.** Claude reads `import.py`, finds a change touching about three files (`import.py`, a test file and a short README note) and no new dependency, and picks the lite [track](#glossary). It starts the feature, which creates a branch and the [feature directory](#glossary) `docs/sdlc/2026-12-12-add-dry-run-to-import/`.
 2. **Plan.** Claude writes `plan.md`: the goal, acceptance criteria, the files, the steps, and the test that proves each criterion. Two council [seats](#glossary), each with its own [lens](#glossary), read it and their findings go to `council-plan.md`.
 3. **You approve.** Claude shows you the plan. You say "approved". Claude records your words. Until then, the plan [gate](#glossary) is closed and code edits are refused.
 4. **Build.** A builder agent writes the test first, then the flag, and reports the test result as evidence.
-5. **Review.** The council reads the code. A check writes `conformance.md`, the [conformance](#glossary) report, which maps each criterion to a test and flags any file the plan never named. Claude writes `review.md`, and you approve it.
+5. **Review.** The council reads the code. A check writes `conformance.md`, the [conformance](#glossary) report, which maps each criterion to a test and flags any file the plan never named. Claude records the review, and you approve only a fix list if the review finds problems.
 6. **Ship.** Claude writes `pr.md` and makes a local commit. Claude then asks to push and to open the PR, and you confirm each prompt.
 
-Invented, shortened status after step 6:
+Invented status after step 6 (`sdlc.py status`, shortened):
 
 ```json
 {"track": "lite", "phase": "done", "gates": {"plan": "approved", "build": "approved", "review": "approved", "ship": "approved"}}
@@ -90,9 +90,9 @@ If the council cannot agree after three [rounds](#glossary), the [judge](#glossa
 
 - Change code before you approve the plan. On lite and full, hooks refuse edits outside `docs/sdlc/` until then; on quick, the skill asks for your yes in chat.
 - Push or open a PR without your confirmation. A plain feature-branch push or `gh pr create` waits in Claude Code's permission prompt.
-- Merge, force-push, or push to the base branch. The gate and the git hooks refuse these.
+- Merge, force-push, or push to the base branch. The gate and the git hooks refuse these, unless you deliberately switch the push check off yourself ([docs/security.md](docs/security.md#details)).
 - Commit on `main`, or on a branch whose PR has already merged.
-- Approve for you. A spec or plan approval needs a note quoting your words.
+- Approve for you. The skill never approves a spec or plan without a note quoting your words, and `approve` refuses without one.
 
 The gates stop mistakes, not a determined adversary. They are enforced inside Claude Code sessions, not in your own terminal. The limits are in [docs/security.md](docs/security.md#details).
 
@@ -103,7 +103,8 @@ The first column is text from the refusal message. Search for it here.
 | Symptom | Cause | Fix |
 |---|---|---|
 | `this would switch the SDLC git hooks or gates off` | The command contained a flag such as `--no-verify` that turns checks off | Run it yourself in your own terminal if you mean it |
-| `never pushes except a plain feature-branch push` | A force, compound or unusual push, or an unusual `gh` PR command | Run the plain `git push -u origin HEAD` and confirm the prompt, or push from your own terminal |
+| `never pushes except a plain feature-branch push` | A force, compound or unusual push | Run the plain `git push -u origin HEAD` and confirm the prompt, or push from your own terminal |
+| `refused — only a plain` | A `gh` command other than a plain `gh pr create` | Run a plain `gh pr create` and confirm the prompt, or do it from your own terminal |
 | `base branches change only via a PR` | A push to `main` or `master` | Push a feature branch and open a PR; you merge it |
 | `has no approved plan; refusing to commit code` | Code was staged before the plan was approved | Approve the plan, or unstage the code |
 | `not ready to approve` | The approval check found a problem, such as an empty section, evidence that cites no file or command, an open question, or a review with gaps | Fix what the message lists, write the review if it is missing, and approve again |
@@ -114,7 +115,7 @@ Rarer refusals are in [docs/security.md](docs/security.md).
 
 ## Glossary
 
-- **gate**: a checkpoint that stays closed until you approve it: spec, plan, build, review or ship. The `gate.py` hook is a different thing: it refuses unsafe commands.
+- **gate**: a checkpoint that stays closed until it is approved. You approve the spec, the plan and any fix list; Claude records build and review from evidence; you confirm each push and PR at ship. The `gate.py` hook is a different thing: it refuses unsafe commands.
 - **track**: how much ceremony a task gets: quick, lite or full.
 - **spec**: a one-page statement of the problem and testable acceptance criteria. Full track only.
 - **plan**: `plan.md`, with the files to change, the steps and the test for each criterion. You approve it before any code changes.

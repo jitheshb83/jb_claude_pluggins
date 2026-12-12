@@ -5,14 +5,14 @@ Part of the [jb-sdlc-plugin README](../README.md).
 ## Everyday commands
 
 `scripts/sdlc.py` is a stdlib CLI with 14 subcommands, all listed below. The
-skills run it for you; you run `approve`, `reopen` and `abandon` yourself.
+skills run every command; some need your words as `--note` (spec and plan approval, `abandon`, dropping to lite, `council override`).
 
 | Command | Does |
 |---|---|
 | `new "<title>" --why "<evidence>"` | Starts a feature: branch plus `docs/sdlc/` dir. `--why` is required. |
 | `track <lite\|full>` | Switches the active feature's track; dropping to lite needs `--note`. |
 | `status` | Shows the active feature for this branch, its phase and spend. Shipped features also get a `merge` field. |
-| `approve <gate> --note "<your words>"` | Records a gate approval. |
+| `approve <gate> [--note "<your words>"] [--evidence "<test result>"]` | Records a gate approval. Spec and plan need your words as `--note`; build needs `--evidence`; review and ship need no note (review needs `--note` only after an escalated council). |
 | `reopen <gate>` | Clears a gate and every later one. |
 | `revert-drift <paths>` | Restores files reported as unapproved changes. |
 | `abandon --note` | Drops this branch's feature; needs your words. |
