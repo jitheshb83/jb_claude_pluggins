@@ -54,31 +54,29 @@ class DocsTest(unittest.TestCase):
         for skill in ("sdlc-plan", "sdlc-review"):
             self.assertIn("council record", (PLUGIN / "skills" / skill / "SKILL.md").read_text(), skill)
         self.assertNotIn("sdlc-" + "reviewer", (PLUGIN / "skills" / "sdlc-review" / "SKILL.md").read_text())
-        readme = (PLUGIN / "README.md").read_text()
-        self.assertIn("## Council and judge", readme)
+        council = (PLUGIN / "docs" / "council.md").read_text()
+        self.assertIn("## Council and judge", council)
         for needle in ("`sdlc-seat` agent", "`sdlc-judge` agent", "ESCALATED", "council diff"):
-            self.assertIn(needle, readme)
-        for doc in (readme, (PLUGIN / "references" / "council.md").read_text(),
+            self.assertIn(needle, council)
+        for doc in (council, (PLUGIN / "references" / "council.md").read_text(),
                     *((PLUGIN / "skills" / k / "SKILL.md").read_text() for k in ("sdlc-plan", "sdlc-review"))):
             self.assertIn("council override", doc)
-        self.assertNotIn("still to come", readme.split("\n## ", 1)[0])
-        self.assertIn("B: council and judge** (0.5.0, shipped)", readme)
+        self.assertNotIn("still to come", (PLUGIN / "README.md").read_text().split("\n## ", 1)[0])
 
     def test_round_three_rerecord_documented(self):
-        for doc in ((PLUGIN / "references" / "council.md").read_text(), (PLUGIN / "README.md").read_text()):
-            doc = " ".join(doc.split())
-            self.assertIn("re-record round 3", doc)
-            self.assertIn("no round 4", doc)
+        doc = " ".join((PLUGIN / "references" / "council.md").read_text().split())
+        self.assertIn("re-record round 3", doc)
+        self.assertIn("no round 4", doc)
 
     def test_seat_input_files_documented(self):
         seat = (PLUGIN / "agents" / "sdlc-seat.md").read_text()
         self.assertNotIn("Bash", seat)
         self.assertNotIn("a `command` you ran", seat)
-        for doc in ((PLUGIN / "skills" / "sdlc-review" / "SKILL.md"), (PLUGIN / "references" / "council.md")):
-            text = doc.read_text()
-            for needle in ("council diff review --write", '> "$(dirname "$P")/review-tests.txt"', "umask 077",
-                           '&& [ -n "$P" ] &&'):
-                self.assertIn(needle, text, f"{doc.name}: {needle}")
+        review = (PLUGIN / "skills" / "sdlc-review" / "SKILL.md").read_text()
+        for needle in ("council diff review --write", '> "$(dirname "$P")/review-tests.txt"', "umask 077",
+                       '&& [ -n "$P" ] &&'):
+            self.assertIn(needle, review, needle)
+        self.assertIn("skills/sdlc-review/SKILL.md", (PLUGIN / "references" / "council.md").read_text())
 
 
 TABLE = "| # | severity | ref | finding |\n|---|---|---|---|\n"

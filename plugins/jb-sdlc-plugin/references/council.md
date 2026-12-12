@@ -34,23 +34,12 @@ verdict; `approve plan|review` refuses without it.
 ## Seat input files
 
 Seats can `Read`, `Grep` and `Glob` but not run commands. For a plan council
-they `Read` `plan.md`. For a code council the coordinator saves two files in
-the feature's local ledger dir (under `.git`, never committed, overwritten
-each round) and names both in every seat brief. Run both in **one** Bash
-call, since the `P=$(...)` capture is lost between calls:
-
-```bash
-P=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sdlc.py" council diff review --write) && [ -n "$P" ] && {
-  umask 077; rm -f "$(dirname "$P")/review-tests.txt"
-  <test command> 2>&1 | tail -n 200 > "$(dirname "$P")/review-tests.txt"
-}
-```
-
-`council diff review --write` saves `review-input.diff` (`<base>...HEAD` before
-a round is recorded, `<recorded head>..HEAD` after) and prints its path. The
-test output goes next to it through a shell redirect, because the edit tools
-can't write there. A seat that finds a file missing reports that, and doesn't
-invent findings. Plan delta rounds pass `council diff plan` inline instead.
+they `Read` `plan.md`. For a code council the coordinator saves the review
+diff and the test output in the feature's local ledger dir (under `.git`,
+never committed, overwritten each round) and names both in every seat brief.
+The recipe is step 1 of the [sdlc-review skill](../skills/sdlc-review/SKILL.md).
+A seat that finds a file missing reports that, and doesn't invent findings.
+Plan delta rounds pass `council diff plan` inline instead.
 
 ## Seat block
 

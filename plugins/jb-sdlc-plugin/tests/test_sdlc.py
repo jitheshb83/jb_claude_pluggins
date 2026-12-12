@@ -1133,7 +1133,8 @@ class TestSeventhReview(Repo):
         self.assertTrue(self.blocked("gh api --method PUT repos/o/r/pulls/3/merge"))
 
     def test_readme_names_aliases_not_versions(self):  # finding 10
-        self.assertNotRegex((PLUGIN / "README.md").read_text(), r"(?:Opus|Sonnet|Haiku) \d")
+        for doc in (PLUGIN / "README.md", *sorted((PLUGIN / "docs").glob("*.md"))):
+            self.assertNotRegex(doc.read_text(), r"(?:Opus|Sonnet|Haiku) \d", doc.name)
 
 
 class TestAskBeforePublish(Repo):

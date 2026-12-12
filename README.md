@@ -19,7 +19,7 @@ own accounts locally.
 |---|---|---|
 | [`jb-finance-mcp-plugin`](plugins/jb-finance-mcp-plugin/) | Bank account onboarding + local HTML finance reports | yes |
 | [`jb-google-notify-plugin`](plugins/jb-google-notify-plugin/) | Google account onboarding + report/notification delivery via Gmail | yes |
-| [`jb-sdlc-plugin`](plugins/jb-sdlc-plugin/) | Lean AI SDLC (Spec → Plan → Build → Review → Ship) with hook-enforced gates, a per-feature context vault, a token/cost ledger with budgets, and one model-routing table | no |
+| [`jb-sdlc-plugin`](plugins/jb-sdlc-plugin/) | Lean AI SDLC (Spec → Plan → Build → Review → Ship) with hook-enforced gates, a council of read-only reviewers, a conformance check, a generated PR body, a per-feature context vault, a token/cost ledger with budgets, and one model-routing table | no |
 
 Each plugin is independently installable and doesn't depend on the others.
 The finance and Google plugins need `jb_gateway_mcp` installed standalone.

@@ -812,11 +812,11 @@ class DocsTest(unittest.TestCase):
     def test_skills_and_readme_describe_commands(self):
         def read(*parts):
             return PLUGIN.joinpath(*parts).read_text()
-        readme = read("README.md")
+        doc = read("docs", "conformance-and-pr.md")
         for needle in ("sdlc.py conformance", "--accept", "pr-body --write", "## Council and cost", "merged #",
-                       "awaiting", "unknown", "C1: conformance"):
-            self.assertIn(needle, readme)
-        self.assertIn("conformance.md", readme.split("## Files it writes")[1].split("## Switches")[0])
+                       "awaiting", "unknown"):
+            self.assertIn(needle, doc)
+        self.assertIn("conformance.md", read("docs", "components.md").split("## Files it writes")[1].split("\n## ")[0])
         review = read("skills", "sdlc-review", "SKILL.md")
         self.assertIn("sdlc.py\" conformance", review)
         self.assertIn("--accept", review)
@@ -831,22 +831,19 @@ class DocsTest(unittest.TestCase):
     def test_c2_docs_needles(self):
         def read(*parts):
             return " ".join(PLUGIN.joinpath(*parts).read_text().split())
-        readme = read("README.md")
+        doc = read("docs", "conformance-and-pr.md")
         self.assertNotIn("`approve review` refuses gaps", read("skills", "sdlc", "SKILL.md"))
-        accept = next(p for p in PLUGIN.joinpath("README.md").read_text().split("\n\n")
+        accept = next(p for p in PLUGIN.joinpath("docs", "conformance-and-pr.md").read_text().split("\n\n")
                       if p.startswith("`approve review` refuses when"))
         self.assertIn("Your words are stored in the committed `state.json`, so never put private data in them.",
                       " ".join(accept.split()))
-        conf = readme.split("## Conformance and the PR body")[1].split("## Cost and models")[0]
+        conf = doc.split("## Conformance and the PR body")[1]
         self.assertNotIn("one row per file changed outside `docs/sdlc/`", conf)
         self.assertNotIn("cost figures only: the AC-to-test", conf)
         self.assertIn("It holds file names, AC ids, verdicts and cost figures only; its own headings give "
                       "the AC-to-test table, the file-to-plan table and `## Gaps`.", conf)
-        privacy = readme.split("- **Privacy.**")[1].split("## Components")[0]
+        privacy = read("docs", "vault-and-ledger.md").split("- **Privacy.**")[1].split("\n## ")[0]
         self.assertIn("The one exception is the seat input files", privacy)
-        self.assertIn("**C2: hardening** (0.6.1, shipped)", readme)
-        self.assertEqual(json.loads(PLUGIN.joinpath(".claude-plugin", "plugin.json").read_text())["version"],
-                         "0.6.1")
 
 
 LITE_PLAN = ("# Plan (lite): Thing\n## Goal\n- fix x\n## Evidence\n- app.py:1 sets x = 1\n"

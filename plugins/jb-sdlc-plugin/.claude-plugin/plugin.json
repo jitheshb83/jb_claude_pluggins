@@ -1,7 +1,7 @@
 {
   "name": "jb-sdlc-plugin",
-  "description": "Lean AI SDLC for any repo: Spec → Plan → Build (test-first) → Review → Ship, with committed per-feature artifacts and hook-enforced gates (no commits on main or merged branches, no code before an approved plan), a per-feature context vault, a metadata-only token/cost ledger with budgets, and one model-routing table.",
-  "version": "0.6.1",
+  "description": "Lean AI SDLC for any repo: Spec → Plan → Build (test-first) → Review → Ship, with committed per-feature artifacts and hook-enforced gates (no commits on main or merged branches, no code before an approved plan), a council of read-only reviewers before the plan and review gates, a conformance check of ACs to tests and files to the plan, a generated PR body with council and cost summary, a per-feature context vault, a metadata-only token/cost ledger with budgets, and one model-routing table.",
+  "version": "0.6.2",
   "author": {
     "name": "Jithesh Bharathan",
     "url": "https://github.com/jitheshb83"
