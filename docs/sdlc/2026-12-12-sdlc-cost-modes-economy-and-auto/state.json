@@ -1,0 +1,48 @@
+{
+  "title": "SDLC cost modes: economy and auto",
+  "slug": "sdlc-cost-modes-economy-and-auto",
+  "track": "lite",
+  "branch": "feature/sdlc-cost-modes-economy-and-auto",
+  "base": "main",
+  "created": "2026-12-12T15:53:05+01:00",
+  "approvals": {
+    "plan": {
+      "at": "2026-12-12T16:01:18+01:00",
+      "note": "yes",
+      "sha256": "0eace3013ec0af172de2c0bff843a8a44adf9b8691908ce29dcf5cc0803bface"
+    }
+  },
+  "council": true,
+  "conformance": true,
+  "history": [
+    {
+      "at": "2026-12-12T15:53:05+01:00",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-12T15:53:05+01:00",
+      "event": "rationale: plugins/jb-sdlc-plugin/scripts/sdlc.py:1466 (new), plugins/jb-sdlc-plugin/hooks/route.py:46, no schema/auth/money change; ~12 files but mostly skill text and docs"
+    },
+    {
+      "at": "2026-12-12T15:55:42+01:00",
+      "event": "council plan: REVISE (round 1)"
+    },
+    {
+      "at": "2026-12-12T15:56:49+01:00",
+      "event": "council plan: APPROVE (round 2)"
+    },
+    {
+      "at": "2026-12-12T16:01:18+01:00",
+      "event": "approved plan"
+    }
+  ],
+  "verdicts": {
+    "plan": {
+      "round": 2,
+      "verdict": "APPROVE",
+      "track": "lite",
+      "at": "2026-12-12T15:56:49+01:00",
+      "sha256": "0eace3013ec0af172de2c0bff843a8a44adf9b8691908ce29dcf5cc0803bface"
+    }
+  }
+}

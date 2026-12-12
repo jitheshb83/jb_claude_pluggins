@@ -54,6 +54,22 @@ simple subagents, verbose work kept in subagents, and small contexts.
    overspends. Opus is kept to a minimum: only the full-track judge routes
    to it, at `medium` effort, and a test enforces that.
 
+### Modes
+
+You pick a mode for each feature when it starts; it is stored in `state.json`.
+
+| | economy | auto |
+|---|---|---|
+| Plan council | none | as the track says |
+| Review council | one `correctness` seat, no judge | full seats and judge |
+| Conformance run | skipped | on |
+| Builder, seat | `sonnet`, `low` | per track |
+| After the plan is approved | you confirm as usual | build, review, up to 2 fix rounds and ship-prep run without pauses |
+
+Economy on the full track or on risky work (money, loan, auth, token,
+secret, migration, schema, codesign, IBAN) needs your recorded OK
+(`--ack`). Both modes keep the plan approval and the push and PR prompts.
+
 ### Parallelism
 
 Parallel subagents cut wall-clock time, not tokens, so the kit fans out only

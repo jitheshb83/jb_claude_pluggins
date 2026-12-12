@@ -11,6 +11,12 @@ file: `${CLAUDE_PLUGIN_ROOT}/references/council.md`.
 
 ## Steps
 
+**Economy mode:** one `correctness` seat, no judge, no `code-review`, and
+step 7 is skipped. The seat's verdict is the round's; a REVISE at round 3
+escalates as usual. **Auto mode:** after a REVISE, fix and re-review up to 2
+rounds without pausing; fixes need no separate approval, but `ESCALATED`
+goes to the user.
+
 **One pass per round.** Every seat reports all its findings at once, and
 each round is triaged once.
 
@@ -60,9 +66,9 @@ they work, and collect everything before step 4.
      under Follow-ups; don't fix it.
 
    Write `review.md` from the template.
-6. **On `REVISE`, fixes are build work, and the fix plan needs approval.**
-   List the fixes, one line each with its must-fix item, and get the user's
-   yes. Then run `sdlc.py reopen build --note "review fixes"`, re-spawn
+6. **On `REVISE`, fixes are build work, and the fix plan needs approval**
+   (auto: within the 2 rounds, none). List the fixes, one line each with its
+   must-fix item, and get the user's yes. Then run `sdlc.py reopen build --note "review fixes"`, re-spawn
    `sdlc-builder` with the list (one builder per lane when the fixes fall in
    disjoint files, as in `sdlc-build`) and re-record the build evidence.
    Run a delta round: save the inputs again (step 1) and brief the seats

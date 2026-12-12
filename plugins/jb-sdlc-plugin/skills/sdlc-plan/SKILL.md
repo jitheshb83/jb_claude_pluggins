@@ -63,7 +63,8 @@ exist to prevent, so use Claude Code's own mechanism first:
 
      Use at most 2 diagrams. Run `sdlc.py check-diagrams`; `approve plan`
      refuses if a diagram fails the lint or a required one is missing.
-5. **Plan council, before you show the plan.** Formats and lenses:
+5. **Plan council, before you show the plan.** In economy mode there is none
+   (`council record plan` is refused): go to step 6. Formats and lenses:
    `${CLAUDE_PLUGIN_ROOT}/references/council.md`.
    - `sdlc.py route seat` gives the model, effort and `lenses`. Spawn one
      `sdlc-seat` per lens **in one message**, labelled A, B, ... Brief each
@@ -83,8 +84,8 @@ exist to prevent, so use Claude Code's own mechanism first:
      `sdlc.py council override plan --note "<user's words>"`.
 6. **Approval, always before any implementation.** Show the plan (on the
    lite track: the Goal, the Acceptance criteria, the Changes table and the
-   diagram link) and the council verdict, and ask whether to approve or
-   change it. `approve plan` refuses without a council verdict for this
+   diagram link) and the council verdict (auto), and ask whether to approve or
+   change it. In auto mode `approve plan` refuses without a council verdict for this
    exact plan.md, when a section is empty, when Evidence cites nothing actually
    read or run, when an open question remains, when a diagram is broken or
    missing, or when `--note` is missing. Once the user approves:

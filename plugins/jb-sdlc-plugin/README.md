@@ -74,6 +74,8 @@ flowchart TD
 | lite (default) | About 5 files or fewer; no new dependency, migration, auth, token or money-math change | `plan.md` with acceptance criteria, after a 2-seat plan council |
 | full | Any of: ambiguous requirements, a new module, a migration, auth, tokens or MCP tool exposure, money or loan math, packaging or codesigning, cross-repo work, more than about 5 files | `spec.md`, then `plan.md`, after a 4-seat plan council |
 
+Claude also asks for a mode with the track. `economy` skips the plan council and reviews with one seat, for cheap and fast work; `auto` keeps the full councils and runs build, review and up to two fix rounds without pausing. Both stop for your plan approval and each push and PR. Economy on a full-track or risky task needs your recorded OK. See [cost and models](docs/cost-and-models.md).
+
 ## What you decide at each step
 
 | Step | The kit | You |
