@@ -47,6 +47,18 @@
     {
       "at": "2026-12-12T00:17:29+01:00",
       "event": "approved plan"
+    },
+    {
+      "at": "2026-12-12T00:42:55+01:00",
+      "event": "approved build"
+    },
+    {
+      "at": "2026-12-12T10:02:20+01:00",
+      "event": "council review: REVISE (round 1)"
+    },
+    {
+      "at": "2026-12-12T10:02:45+01:00",
+      "event": "reopened build: review fixes: F1 guard seat-input recipe with && and [ -n $P ]; F2 repair README conformance fragment (user: Approve F1 and F2)"
     }
   ],
   "verdicts": {
@@ -56,6 +68,13 @@
       "track": "full",
       "at": "2026-12-12T00:16:05+01:00",
       "sha256": "a2fdcd9c2cabfceb2f365ff7e82e639abab4389ceb4e5f3c87b1eadcc3d09f52"
+    },
+    "review": {
+      "round": 1,
+      "verdict": "REVISE",
+      "track": "full",
+      "at": "2026-12-12T10:02:20+01:00",
+      "head": "257f681df6939827da866eddc88eeef419cd48aa"
     }
   }
 }
