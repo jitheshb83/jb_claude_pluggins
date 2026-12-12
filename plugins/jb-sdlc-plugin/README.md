@@ -127,7 +127,7 @@ subcommands you're most likely to see or run yourself.
 | `check-diagrams`, `check-branch` | Lint Mermaid diagrams; exit non-zero if this branch is stale or the base. |
 | `route <role>` | Prints `{agent, model, effort, max_turns}` for a role. |
 | `vault note\|log\|show\|cost` | The context vault and activity ledger. |
-| `council record\|diff\|override` | Records a council round, diffs since the last round, or records your decision after `ESCALATED`. |
+| `council record\|diff\|override` | Records a council round, diffs since the last round (`diff review --write` saves it for the seats), or records your decision after `ESCALATED`. |
 | `conformance [--accept "<your words>"]` | Writes `conformance.md`; `--accept` waives files the plan never mentioned. |
 | `pr-body [--write]` | Prints the `## Council and cost` section; `--write` puts it into an existing, non-blank `pr.md`. |
 
@@ -135,7 +135,8 @@ subcommands you're most likely to see or run yourself.
 
 Before you see a plan, and before the review gate, a council reviews it.
 
-- Read-only `sdlc-seat` agents run in parallel, one per lens.
+- Read-only `sdlc-seat` agents (`Read`, `Grep`, `Glob`: no shell) run in
+  parallel, one per lens.
 - An `sdlc-judge` reconciles them when they disagree.
 - Lenses, blocks and the round template are in `references/council.md`.
 
@@ -192,6 +193,18 @@ flowchart LR
   from the last recorded round (kept in the local ledger dir).
   `council diff review` prints `git diff <recorded head>..HEAD`. Rounds 2
   and 3 brief the seats with only that diff and the open must-fix list.
+- **Seat input files.** Seats have no shell, so for a code council the
+  coordinator runs `council diff review --write`, which saves the diff as
+  `review-input.diff` under the local ledger dir and prints its path, and
+  redirects the test output into `review-tests.txt` beside it. Seats `Read`
+  both. They live under `.git`, are never committed and are overwritten each
+  round. Plan seats `Read` `plan.md`.
+- **Citations.** A finding cites `path:line`, a path with a file extension,
+  or a command shown in the brief. A bare `and/or` or a directory doesn't
+  count. This also applies to `## Evidence` and the `--why` rationale.
+- **After APPROVE at round 3.** A later change is reviewed when you re-record round 3:
+  replace the `## Round 3` section with fresh seat runs, and a judge REVISE
+  there escalates. There is no round 4.
 - **Escalation.** A judge REVISE at round 3 records `ESCALATED`. You get the
   open must-fix list and decide:
   - accept it as it stands with `approve ... --note "<your words>"`
@@ -207,14 +220,8 @@ flowchart LR
 
 After the code council, `sdlc.py conformance` writes `conformance.md` in the
 feature dir. The script writes it and the hook refuses edits to it. It
-holds file names, AC ids, verdicts and cost figures only:
-
-- one row per acceptance criterion (from `spec.md`, or `plan.md` on lite)
-  naming its test from the plan's Test plan table;
-- one row per file changed outside `docs/sdlc/` (`git diff <base>...HEAD`)
-  naming its row in the plan's Changes table;
-- a `## Gaps` section: every AC without a test and every file the plan never
-  mentioned, or `None`, plus the head it was generated at.
+holds file names, AC ids, verdicts and cost figures only; its own headings
+give the AC-to-test table, the file-to-plan table and `## Gaps`.
 
 Matching is by name, not behaviour. A Changes row matches a file by its exact
 path, or a directory ending in `/` with two or more segments; there are no
@@ -224,9 +231,9 @@ globs. List one repo-root-relative path per row.
 since it was generated, or Gaps isn't `None`. Fix a gap in the code or the
 plan, then regenerate. For files the plan never mentioned, you can waive them
 with `sdlc.py conformance --accept "<your words>"`. That covers only the files
-unplanned at that moment, never an AC with no test, and it keeps your words in
-`state.json` only: `conformance.md` and the PR body show the file names and
-"accepted by user". Features created before 0.6.0 skip this gate.
+unplanned at that moment, never an AC with no test. Your words are stored in the committed `state.json`, so never put private data in them.
+`conformance.md` and the PR body show only the file names and "accepted by
+user". Features created before 0.6.0 skip this gate.
 
 `sdlc.py pr-body` prints a `## Council and cost` section: the verdict, round,
 track and short head of each council, the conformance result, then tokens and
@@ -235,12 +242,15 @@ holds prompts, outputs, finance data or your words. `pr-body --write` puts it
 into an existing `pr.md`, replacing an older copy (it refuses a missing or blank file: write the
 description first), and `approve ship` refuses a `pr.md`
 without the current council, conformance and accepted-file lines (the cost
-table isn't compared, since it changes with every agent turn).
+table isn't compared, since it changes with every agent turn) or without any
+description text outside the `## Council and cost` section.
 
 `status` adds a `merge` field once a feature has shipped: `awaiting`,
 `merged #<n>` when `gh` finds the merged PR, `merged` when the branch is
 already contained in the base, or `unknown` when `gh` is unavailable or
-`SDLC_NO_GH` is set. The phase and gates are unchanged, so `done` still means
+`SDLC_NO_GH` is set. Answers from `gh` are cached in the git dir
+(`merged #N` for good, `awaiting` for 2 minutes), so a repeated `status`
+makes no `gh` call. The phase and gates are unchanged, so `done` still means
 "every gate approved".
 
 ## Cost and models
@@ -364,7 +374,10 @@ routes per phase, so you don't need it.
   `vault note` is free text, so the rule is on the writer: notes must never
   contain balances, transactions, loan or employer figures, prompts or
   outputs. The gate refuses edit tools on vault and ledger files. Bash is
-  not gated, since deliberate evasion is outside the threat model.
+  not gated, since deliberate evasion is outside the threat model. The one
+  exception is the seat input files (the review diff and the test output):
+  code and test output, local under `.git`, overwritten each round and never
+  committed. Keep finance figures out of test output.
 
 ## Components
 
@@ -473,8 +486,8 @@ and bin directories.
 ## Roadmap
 
 Part A (0.4.0) shipped the vault, the ledger, routing and budgets, part B
-(0.5.0) the council and judge, and part C1 (0.6.0) conformance, the generated PR
-body and the merged marker. Only C2 remains, with its own spec, plan, review and PR:
+(0.5.0) the council and judge, part C1 (0.6.0) conformance, the generated PR
+body and the merged marker, and part C2 (0.6.1) the hardening:
 
 - **B: council and judge** (0.5.0, shipped)
   - Before the plan and review gates, a council reviews the plan and then
@@ -496,9 +509,12 @@ body and the merged marker. Only C2 remains, with its own spec, plan, review and
   - `status` shows `merge` for shipped features; `phase` is unchanged.
   - The `reviewer` and `conformance` routes and their unused review agent
     are gone.
-- **C2: hardening** (planned)
-  - A round 4 after an APPROVE at round 3, a stricter `EVIDENCE_REF`, no Bash
-    for `sdlc-seat`, and the deferred review nits.
+- **C2: hardening** (0.6.1, shipped)
+  - Re-reviewing after an APPROVE at round 3 re-records round 3 (no round 4).
+  - `EVIDENCE_REF` needs `path:line`, a path with an extension or a command.
+  - `sdlc-seat` has no Bash; `council diff review --write` gives it the diff.
+  - `status` caches `gh` lookups; `approve ship` refuses a skeleton `pr.md`.
+  - `conformance` refuses a symlinked `conformance.md`.
 
 ## Details
 

@@ -17,11 +17,14 @@ import datetime as dt
 import difflib
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from decimal import Decimal
 from pathlib import Path
 
@@ -55,7 +58,7 @@ SDLC_DIR = Path("docs") / "sdlc"
 # --------------------------------------------------------------------- git
 
 
-def git(cwd: Path | str, *args: str, timeout: float = 5, env: dict | None = None) -> str | None:
+def git(cwd: Path | str, *args: str, timeout: float = 5, env: dict | None = None, raw: bool = False) -> str | None:
     try:
         out = subprocess.run(
             ["git", "-C", str(cwd), *args],
@@ -63,7 +66,9 @@ def git(cwd: Path | str, *args: str, timeout: float = 5, env: dict | None = None
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return out.stdout.strip() if out.returncode == 0 else None
+    if out.returncode != 0:
+        return None
+    return out.stdout if raw else out.stdout.strip()
 
 
 # For judging a repo the user hasn't confirmed: its config must not get a program run.
@@ -210,6 +215,49 @@ def _merged_pr(root: Path, branch: str) -> int | None:
     return None if prs is None else pick_merged(prs, _branch_created(root, branch))
 
 
+MERGE_TTL = 120  # seconds an 'awaiting' answer is reused; 'merged #N' is kept for good
+
+
+def _merge_clock() -> float:
+    return time.time()
+
+
+def _merge_cache_read(path: Path, key: str) -> str | None:
+    try:
+        entry = json.loads(path.read_text()).get(key)
+        st, at = entry["state"], entry["at"]
+        age = _merge_clock() - at
+        if not isinstance(st, str) or isinstance(at, bool) or not isinstance(at, (int, float)) \
+                or not math.isfinite(at):
+            return None
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        return None
+    if st.startswith("merged #"):
+        return st
+    return st if st == "awaiting" and 0 <= age <= MERGE_TTL else None
+
+
+def _merge_cache_write(path: Path, key: str, st: str) -> None:
+    tmp = None
+    try:
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            data = None
+        data = data if isinstance(data, dict) else {}
+        data[key] = {"state": st, "at": _merge_clock()}
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="sdlc-merge-cache.", suffix=".tmp")
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, path)
+    except (OSError, ValueError, TypeError):
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
 def merge_state(root: Path, state: dict) -> str | None:
     """'merged', 'merged #N', 'awaiting' or 'unknown' for a shipped feature; None before ship or once abandoned."""
     if state.get("abandoned") or not approval_valid(state, "ship"):
@@ -220,11 +268,21 @@ def merge_state(root: Path, state: dict) -> str | None:
     if tip and ref and _had_own_commits(root, branch, state.get("base")) \
             and git(root, "merge-base", "--is-ancestor", tip, ref) is not None:
         return "merged"
+    created = _branch_created(root, branch) if branch else None
+    use_cache = created is not None and not os.environ.get("SDLC_NO_GH")
+    gd = git(root, "rev-parse", "--git-common-dir") if use_cache else None
+    cache = root / gd / "sdlc-merge-cache.json" if gd else None
+    key = f"{state['_dir'].name}|{branch}|{created}"
+    if cache and (hit := _merge_cache_read(cache, key)):
+        return hit
     prs = _gh_pr_lookup(root, branch, timeout=4) if branch else None
     if prs is None:
         return "unknown"
-    n = pick_merged(prs, _branch_created(root, branch))
-    return f"merged #{n}" if n else "awaiting"
+    n = pick_merged(prs, created)
+    result = f"merged #{n}" if n else "awaiting"
+    if cache:
+        _merge_cache_write(cache, key, result)
+    return result
 
 
 def _had_own_commits(root: Path, branch: str, base: str | None = None) -> bool:
@@ -439,8 +497,9 @@ def _section(secs: dict, name: str) -> list[str] | None:
 CODE_EXT = ("py|pyi|kt|kts|java|ts|tsx|js|jsx|mjs|go|rs|swift|m|c|h|cc|cpp|hpp|cs|rb|php|sh|zsh|"
             "md|json|yaml|yml|toml|ini|cfg|xml|plist|html|css|sql|gradle|txt|lock|spec|ui|qml")
 EVIDENCE_REF = re.compile(
-    r"(?:[\w.-]+/)+[\w.-]+(?::\d+)?"               # a path with a directory
-    r"|\b[\w-]+\.(?:" + CODE_EXT + r")\b(?::\d+)?"  # file.ext[:line]
+    r"(?:[\w.-]+/)+[\w.-]*\w\.[A-Za-z]\w*(?::\d+)?"  # dir/file.ext[:line], any extension
+    r"|(?:[\w.-]+/)+[\w.-]+:\d+"                      # dir/name:line, no extension
+    r"|\b[\w-]+\.(?:" + CODE_EXT + r")\b(?::\d+)?"    # file.ext[:line], known extension
     r"|`[^`]+`|nothing existing", re.I)
 NONE_LINE = re.compile(r"^(?:[-*]\s*)?(?:none|n/a)\.?$", re.I)
 
@@ -1227,7 +1286,7 @@ def analyze_conformance(root: Path, state: dict) -> dict:
     if not ref:
         raise ConformanceError(f"base '{base}' not found locally or on origin, so the changed files can't be listed")
     out = git(root, "diff", "--name-only", "--no-renames", "-z", f"{ref}...HEAD", "--", ".", f":!{SDLC_DIR}",
-              timeout=30)
+              timeout=30, raw=True)
     if out is None:
         raise ConformanceError(f"git diff {ref}...HEAD failed or timed out, so the changed files can't be listed")
     head = git(root, "rev-parse", "HEAD")
@@ -1289,6 +1348,9 @@ def cmd_conformance(a) -> None:
     s = _feature_or_die(root)
     if a.accept is not None and not a.accept.strip():
         sys.exit("sdlc: --accept needs the user's words, quoted.")
+    out_file = s["_dir"] / CONFORMANCE_FILE
+    if out_file.is_symlink():
+        sys.exit(f"sdlc: {out_file.relative_to(root)} is a symlink; replace it with a regular file first.")
     refresh_remote(root)
     try:
         an = analyze_conformance(root, s)
@@ -1349,6 +1411,9 @@ def pr_ship_check(state: dict, text: str) -> str | None:
     stale = [ln for ln in pr_body_lines(state) if ln not in have]
     if stale:
         return "pr.md is out of date, run `sdlc.py pr-body --write`; missing:\n    " + "\n    ".join(stale)
+    rest = re.sub(rf"(?ms)^{PR_HEADING}[^\n]*\n.*?(?=^## |\Z)", "", text)
+    if not any(ln.strip() and not ln.lstrip().startswith("#") for ln in rest.splitlines()):
+        return f"pr.md has no description text outside '{PR_HEADING}': write the PR description first"
     return None
 
 
@@ -1702,6 +1767,36 @@ def cmd_route(a) -> None:
     print(json.dumps(ROUTES[a.role][track or "lite"]))
 
 
+def _write_review_input(root: Path, s: dict, v: dict) -> None:
+    ld = ledger_dir(root, s)
+    if ld is None:
+        sys.exit("sdlc: no local ledger dir (git dir not found), so the review input can't be saved.")
+    if v.get("head"):
+        span = f"{v['head']}..HEAD"
+    else:
+        base = s.get("base") or default_base(root)
+        ref = _base_ref(root, base)
+        if not ref:
+            sys.exit(f"sdlc: base '{base}' not found locally or on origin, so there is no diff to save.")
+        span = f"{ref}...HEAD"
+    out = git(root, "diff", span, "--", ".", f":!{SDLC_DIR}", timeout=30, raw=True)
+    if out is None:
+        sys.exit(f"sdlc: git diff {span} failed or timed out.")
+    d, f = ld / "council", ld / "council" / "review-input.diff"
+    try:
+        if d.is_symlink():
+            raise OSError("is a symlink")
+        d.mkdir(parents=True, exist_ok=True)
+        os.chmod(d, 0o700)
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            os.fchmod(fh.fileno(), 0o600)
+            fh.write(out)
+    except OSError as e:
+        sys.exit(f"sdlc: can't write {f}: {e}")
+    print(f)
+
+
 def cmd_council(a) -> None:
     root = _root_or_die()
     s = _feature_or_die(root)
@@ -1714,6 +1809,11 @@ def cmd_council(a) -> None:
             sys.exit("sdlc: no local ledger dir (git dir not found), so the plan council can't be recorded.")
         snap = ld / "council" / "plan.md"
     if a.action == "diff":
+        if a.write:
+            if ph != "review":
+                sys.exit("sdlc: --write is for the review phase: plan seats Read plan.md, "
+                         "and plan delta rounds pass `council diff plan` inline.")
+            return _write_review_input(root, s, v)
         if not v or ph == "plan" and not snap.exists():
             sys.exit(f"sdlc: no recorded {ph} round to diff against: run `sdlc.py council record {ph}` first.")
         if ph == "review":
@@ -1833,8 +1933,10 @@ def main(argv: list[str] | None = None) -> None:
     cs = co.add_subparsers(dest="action", required=True)
     cs.add_parser("record", help="check the latest round of council-<phase>.md and store the verdict") \
         .add_argument("phase", choices=COUNCIL_PHASES)
-    cs.add_parser("diff", help="what changed since the last recorded round, for a delta re-review") \
-        .add_argument("phase", choices=COUNCIL_PHASES)
+    cd = cs.add_parser("diff", help="what changed since the last recorded round, for a delta re-review")
+    cd.add_argument("phase", choices=COUNCIL_PHASES)
+    cd.add_argument("--write", action="store_true",
+                    help="review only: save the diff for the seats to Read and print its path")
     ov = cs.add_parser("override", help="after ESCALATED: record the user's decision for the current subject")
     ov.add_argument("phase", choices=COUNCIL_PHASES)
     ov.add_argument("--note", help="the user's words (required)")

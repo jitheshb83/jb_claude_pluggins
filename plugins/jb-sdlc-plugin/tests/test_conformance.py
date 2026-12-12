@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import unittest
 from unittest import mock
@@ -174,6 +175,22 @@ class GenerateTest(Feature):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("base", r.stderr)
         self.assertFalse((self.d / "conformance.md").exists())
+
+    def test_leading_space_file_listed(self):
+        self.commit(**{" x.py": "1\n"})
+        self.assertIn(" x.py", [f for f, _ in self.analyze()["files"]])
+
+    def test_symlinked_conformance_refused(self):
+        self.commit(**{"app.py": "x = 2\n", "other.py": "y = 1\n"})
+        target = self.repo / "elsewhere.md"
+        target.write_text("keep\n")
+        (self.d / "conformance.md").symlink_to(target)
+        before = self.run_state()
+        r = self.run_conformance("--accept", "fine", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(target.read_text(), "keep\n")
+        self.assertEqual(self.run_state(), before)
+        self.assertNotIn("conformance_run", self.run_state())
 
     def test_failed_diff_refuses(self):
         real = sdlc.git
@@ -487,6 +504,23 @@ class ShipGateTest(Feature):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("pr-body --write", r.stderr)
 
+    def test_ship_refuses_skeleton_pr_md(self):
+        self.pr.write_text("## Summary\n")
+        cli(self.repo, "pr-body", "--write")
+        r = self.ship()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("pr.md has no description text outside '## Council and cost'", r.stderr)
+
+    def test_ship_accepts_bullet_after_skeleton_rule(self):
+        self.pr.write_text("## Summary\n- did it\n")
+        cli(self.repo, "pr-body", "--write")
+        self.assertEqual(self.ship().returncode, 0)
+
+    def test_ship_accepts_text_under_later_heading_skeleton_rule(self):
+        self.pr.write_text("## Summary\n\n## Notes\nsome text\n")
+        cli(self.repo, "pr-body", "--write")
+        self.assertEqual(self.ship().returncode, 0)
+
     def test_no_heading_refused(self):
         self.pr.write_text("Just words\n")
         self.assertIn("## Council and cost", self.ship().stderr)
@@ -633,6 +667,116 @@ class MergeTest(Feature):
         self.assertEqual([f["merge"] for f in feats], ["awaiting"])
         mocked.assert_called_once()
 
+    def cache_file(self):
+        return self.repo / ".git" / "sdlc-merge-cache.json"
+
+    def clock(self, now):
+        patcher = mock.patch.object(sdlc, "_merge_clock", return_value=now)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def test_merge_cache_second_status_makes_no_gh_call(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        before = (self.d / "state.json").read_text()
+        mocked = self.lookup(return_value=[])
+        for _ in range(2):
+            self.assertEqual([f["merge"] for f in self.in_repo(sdlc.cmd_status)["features"]], ["awaiting"])
+        mocked.assert_called_once()
+        self.assertEqual((self.d / "state.json").read_text(), before)
+
+    def test_merge_cache_merged_persists(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        clock = self.clock(1000.0)
+        mocked = self.lookup(return_value=MERGED)
+        self.assertEqual(self.merge_state(), "merged #12")
+        clock.return_value = 1000.0 + 10 ** 7
+        self.assertEqual(self.merge_state(), "merged #12")
+        mocked.assert_called_once()
+
+    def test_merge_cache_awaiting_expires_after_ttl(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        clock = self.clock(1000.0)
+        mocked = self.lookup(return_value=[{"number": 3, "state": "OPEN"}])
+        self.assertEqual(self.merge_state(), "awaiting")
+        clock.return_value = 1000.0 + sdlc.MERGE_TTL - 1
+        self.assertEqual(self.merge_state(), "awaiting")
+        self.assertEqual(mocked.call_count, 1)
+        clock.return_value = 1000.0 + sdlc.MERGE_TTL + 1
+        self.assertEqual(self.merge_state(), "awaiting")
+        self.assertEqual(mocked.call_count, 2)
+        clock.return_value = 500.0
+        self.assertEqual(self.merge_state(), "awaiting")
+        self.assertEqual(mocked.call_count, 3)
+        clock.return_value = 500.0 + 1
+        mocked.side_effect = AssertionError("gh must not be called")
+        self.merge_into_main()
+        self.assertEqual(self.merge_state(), "merged")
+
+    def test_merge_cache_unknown_not_cached(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        mocked = self.lookup(return_value=None)
+        self.assertEqual(self.merge_state(), "unknown")
+        mocked.return_value = []
+        self.assertEqual(self.merge_state(), "awaiting")
+        self.assertEqual(mocked.call_count, 2)
+
+    def test_merge_cache_no_gh_env_skips_cache(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        mocked = self.lookup(return_value=MERGED)
+        self.assertEqual(self.merge_state(), "merged #12")
+        mocked.return_value = None
+        with mock.patch.dict(os.environ, {"SDLC_NO_GH": "1"}):
+            self.assertEqual(self.merge_state(), "unknown")
+            self.merge_into_main()
+            self.assertEqual(self.merge_state(), "merged")
+
+    def test_merge_cache_key_misses(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        mocked = self.lookup(return_value=[])
+        created = mock.patch.object(sdlc, "_branch_created", return_value=100.0)
+        self.addCleanup(created.stop)
+        created = created.start()
+        self.assertEqual(self.merge_state(), "awaiting")
+        self.assertEqual(self.merge_state(), "awaiting")
+        self.assertEqual(mocked.call_count, 1)
+        created.return_value = 200.0
+        self.merge_state()
+        self.assertEqual(mocked.call_count, 2)
+        created.return_value = None
+        self.merge_state()
+        self.merge_state()
+        self.assertEqual(mocked.call_count, 4)
+        created.return_value = 200.0
+        other = self.d.with_name("other-feature")
+        shutil.copytree(self.d, other)
+        s = {**sdlc.load(self.d / "state.json"), "_dir": other}
+        sdlc.merge_state(self.repo, s)
+        self.assertEqual(mocked.call_count, 5)
+        sdlc.merge_state(self.repo, s)
+        self.assertEqual(mocked.call_count, 5)
+
+    def test_merge_cache_corrupt_file_is_a_miss(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        mocked = self.lookup(return_value=[])
+        self.merge_state()
+        key, entry = next(iter(json.loads(self.cache_file().read_text()).items()))
+        junk = ["{not json", "[]", json.dumps({key: 1}), json.dumps({key: {"state": 5, "at": 1e12}}),
+                json.dumps({key: {"state": "awaiting", "at": "x"}}), json.dumps({key: {"state": "awaiting"}}),
+                json.dumps({key: {"state": "awaiting", "at": float("nan")}}),
+                json.dumps({key: {"state": "merged #1", "at": float("inf")}}),
+                json.dumps({key: {"state": "unknown", "at": entry["at"]}})]
+        for n, text in enumerate(junk, 2):
+            self.cache_file().write_text(text)
+            self.assertEqual(self.merge_state(), "awaiting", text)
+            self.assertEqual(mocked.call_count, n, text)
+
+    def test_merge_cache_write_failure_is_not_fatal(self):
+        self.commit(**{"app.py": "x = 2\n"})
+        self.lookup(return_value=[])
+        with mock.patch.object(sdlc.os, "replace", side_effect=OSError("disk full")):
+            self.assertEqual(self.merge_state(), "awaiting")
+        self.assertEqual(list((self.repo / ".git").glob("sdlc-merge-cache*")), [])
+
     def test_cli_status_shows_unknown_with_gh_disabled(self):
         self.commit(**{"app.py": "x = 2\n"})
         self.assertEqual(json.loads(cli(self.repo, "status").stdout)["features"][-1]["merge"], "unknown")
@@ -682,6 +826,27 @@ class DocsTest(unittest.TestCase):
         self.assertIn("route <scout|builder|seat|judge>", sdlc_skill)
         for needle in ("conformance", "pr-body"):
             self.assertIn(needle, sdlc_skill)
+
+
+    def test_c2_docs_needles(self):
+        def read(*parts):
+            return " ".join(PLUGIN.joinpath(*parts).read_text().split())
+        readme = read("README.md")
+        self.assertNotIn("`approve review` refuses gaps", read("skills", "sdlc", "SKILL.md"))
+        accept = next(p for p in PLUGIN.joinpath("README.md").read_text().split("\n\n")
+                      if p.startswith("`approve review` refuses when"))
+        self.assertIn("Your words are stored in the committed `state.json`, so never put private data in them.",
+                      " ".join(accept.split()))
+        conf = readme.split("## Conformance and the PR body")[1].split("## Cost and models")[0]
+        self.assertNotIn("one row per file changed outside `docs/sdlc/`", conf)
+        self.assertNotIn("cost figures only: the AC-to-test", conf)
+        self.assertIn("It holds file names, AC ids, verdicts and cost figures only; its own headings give "
+                      "the AC-to-test table, the file-to-plan table and `## Gaps`.", conf)
+        privacy = readme.split("- **Privacy.**")[1].split("## Components")[0]
+        self.assertIn("The one exception is the seat input files", privacy)
+        self.assertIn("**C2: hardening** (0.6.1, shipped)", readme)
+        self.assertEqual(json.loads(PLUGIN.joinpath(".claude-plugin", "plugin.json").read_text())["version"],
+                         "0.6.1")
 
 
 LITE_PLAN = ("# Plan (lite): Thing\n## Goal\n- fix x\n## Evidence\n- app.py:1 sets x = 1\n"

@@ -20,6 +20,8 @@ verdict; `approve plan|review` refuses without it.
 
 - **Seat:** the subject, the feature dir, one lens and its label. Never the
   author's name, the session model, or any other seat's label, lens or output.
+  Seats have no shell, so the coordinator saves their inputs first (see
+  [Seat input files](#seat-input-files)).
 - **Judge:** the subject plus the seat blocks labelled A–D only. On the full
   review council, `code-review` and `security-review` findings come in as
   extra inputs labelled X and Y.
@@ -29,10 +31,32 @@ verdict; `approve plan|review` refuses without it.
 - The judge runs only when some seat says `REVISE` or raises an important
   finding.
 
+## Seat input files
+
+Seats can `Read`, `Grep` and `Glob` but not run commands. For a plan council
+they `Read` `plan.md`. For a code council the coordinator saves two files in
+the feature's local ledger dir (under `.git`, never committed, overwritten
+each round) and names both in every seat brief. Run both in **one** Bash
+call, since the `P=$(...)` capture is lost between calls:
+
+```bash
+P=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sdlc.py" council diff review --write) && [ -n "$P" ] && {
+  umask 077; rm -f "$(dirname "$P")/review-tests.txt"
+  <test command> 2>&1 | tail -n 200 > "$(dirname "$P")/review-tests.txt"
+}
+```
+
+`council diff review --write` saves `review-input.diff` (`<base>...HEAD` before
+a round is recorded, `<recorded head>..HEAD` after) and prints its path. The
+test output goes next to it through a shell redirect, because the edit tools
+can't write there. A seat that finds a file missing reports that, and doesn't
+invent findings. Plan delta rounds pass `council diff plan` inline instead.
+
 ## Seat block
 
-Every row cites a `path:line` or a `command` in the ref column. Uncited
-important rows must be dropped by the judge.
+Every row cites a `path:line` or a command shown in the brief (such as the
+test command) in the ref column. Uncited important rows must be dropped by
+the judge.
 
 ```markdown
 | # | severity | ref | finding |
@@ -117,6 +141,9 @@ Round numbering:
   next round.
 - Re-recording the stored round replaces its verdict, so a judge `REVISE` on
   a re-recorded round 3 escalates.
+- After an `APPROVE` at round 3, a later change is reviewed when you re-record round 3
+  (replace the `## Round 3` section in place, with fresh seat runs).
+  There is no round 4.
 - A heading may carry trailing text (`## Round 2 (delta)`).
 - `Must-fix: none` on the heading line means none.
 
