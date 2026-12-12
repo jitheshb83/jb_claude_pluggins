@@ -56,7 +56,7 @@ they work, and collect everything before step 4.
    - **bug**: fix it;
    - **false positive**: drop it, with one line on why;
    - **out of scope**: deliberate evasion of the guardrails, which the
-     README threat model says the gates don't defend against. Document it
+     threat model in `docs/security.md` says the gates don't defend against. Document it
      under Follow-ups; don't fix it.
 
    Write `review.md` from the template.
