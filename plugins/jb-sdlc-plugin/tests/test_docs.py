@@ -110,7 +110,7 @@ class DocsTest(unittest.TestCase):
     def test_docs_coverage(self):
         src = read("scripts/sdlc.py")
         comp = read("docs/components.md")
-        spans = set(re.findall(r"`([^`]+)`", comp))
+        spans = set(re.findall(r"`([^`\n]+)`", strip_fences(comp)))
         cmds = section(comp, "Everyday commands")
         top = re.findall(r'sub\.add_parser\("([a-z-]+)"', src)
         self.assertGreaterEqual(len(top), 14)
