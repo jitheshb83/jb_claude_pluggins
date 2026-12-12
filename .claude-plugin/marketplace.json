@@ -19,7 +19,7 @@
     {
       "name": "jb-sdlc-plugin",
       "source": "./plugins/jb-sdlc-plugin",
-      "description": "Lean AI SDLC (Spec → Plan → Build → Review → Ship) with committed artifacts, hook-enforced gates, a per-feature context vault, a token/cost ledger with budgets, and one model-routing table. No jb_gateway_mcp dependency."
+      "description": "Lean AI SDLC (Spec → Plan → Build → Review → Ship) with committed artifacts, hook-enforced gates, a council of read-only reviewers, a conformance check, a generated PR body, a per-feature context vault, a token/cost ledger with budgets, and one model-routing table. No jb_gateway_mcp dependency."
     }
   ]
 }
