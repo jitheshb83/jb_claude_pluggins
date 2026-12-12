@@ -65,3 +65,39 @@ Dropped (uncited):
 - X2: not confirmed as a defect; the recipe already runs `rm -f` on `review-tests.txt` in the same call.
 - X6: not blocking; the merge cache is display-only with a documented 120 s TTL.
 - D3: a cost observation, not a defect.
+
+## Round 2 (delta)
+
+### Seat A
+Lens: correctness
+| # | severity | ref | finding |
+|---|---|---|---|
+| 1 | nit | plugins/jb-sdlc-plugin/skills/sdlc-review/SKILL.md:29-31, plugins/jb-sdlc-plugin/references/council.md:43-45 | The must-fix is resolved: both recipes are one guarded command `P=$(... --write) && [ -n "$P" ] && { ...; }`; with a failing `P=$(false)` and an empty `P=$(true)` in a clean scratch directory the block did not run, nothing was written and rc was 1; the needle `&& [ -n "$P" ] &&` is in both files and the suite shows 348 passed, 1 skipped. |
+| 2 | nit | plugins/jb-sdlc-plugin/README.md:222-224 | The conformance paragraph is now one sentence and matches the text pinned at `plugins/jb-sdlc-plugin/tests/test_conformance.py:842-844`; no new defects in the delta. |
+Seat verdict: APPROVE
+
+### Seat B
+Lens: security/privacy
+| # | severity | ref | finding |
+|---|---|---|---|
+| 1 | nit | plugins/jb-sdlc-plugin/skills/sdlc-review/SKILL.md:29-32, plugins/jb-sdlc-plugin/references/council.md:43-46 | The must-fix is resolved: with `P=$(false)` and with an empty `P` the group was skipped, rc 1, and the directory stayed empty; nothing was written to the cwd through `dirname ""`. |
+| 2 | nit | plugins/jb-sdlc-plugin/references/council.md:43-46 | No injection or unintended-write defect: both `$(dirname "$P")` expansions are double-quoted, the brace group is valid, `umask 077` still applies before the redirect, and `--write` exits via `sys.exit` on failure (`plugins/jb-sdlc-plugin/scripts/sdlc.py:1814-1816`). |
+| 3 | nit | plugins/jb-sdlc-plugin/skills/sdlc-review/SKILL.md:29-32 | The pipeline status is `tail`'s, so a failing test command does not stop the group; intended, since the output is wanted either way. |
+| 4 | nit | plugins/jb-sdlc-plugin/tests/test_council.py:79-80 | The new test asserts only that the guard text is present in both docs and does not run it; coverage depth only. |
+Seat verdict: APPROVE
+
+### Seat C
+Lens: tests/QA
+| # | severity | ref | finding |
+|---|---|---|---|
+| 1 | nit | plugins/jb-sdlc-plugin/tests/test_council.py:79 | The new needle `&& [ -n "$P" ] &&` goes red if the guard is removed, but does not prove `rm -f` and the redirect sit inside the braces; acceptable for a docs-needle test. |
+| 2 | nit | plugins/jb-sdlc-plugin/tests/test_conformance.py:842 | Both new assertions go red against the pre-fix README and are not brittle on wrapping (`read()` normalises whitespace at `:833`); the full-sentence pin breaks on later rewording like its neighbours. |
+| 3 | nit | `tail -5 .git/sdlc-vault/2026-12-11-ai-dlc-part-c2-hardening/council/review-tests.txt` | The suite is green: 348 passed, 1 skipped; the recipe pipes through `tail`, so a failing suite exits 0, which is fine since only the captured text matters. |
+Seat verdict: APPROVE
+
+### Seat D
+Lens: simplicity/cost
+| # | severity | ref | finding |
+|---|---|---|---|
+| 1 | nit | plugins/jb-sdlc-plugin/tests/test_conformance.py:842 | The new `assertNotIn("cost figures only: the AC-to-test", conf)` is redundant because the `assertIn` on the next line pins the replacement sentence; harmless, one line. |
+Seat verdict: APPROVE

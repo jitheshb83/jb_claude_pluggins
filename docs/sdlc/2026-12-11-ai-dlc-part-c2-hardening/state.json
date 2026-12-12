@@ -15,6 +15,20 @@
       "at": "2026-12-12T00:17:29+01:00",
       "note": "Approve the plan (as written, incl. AC3 review-only --write deviation and README bullet-list trim)",
       "sha256": "a2fdcd9c2cabfceb2f365ff7e82e639abab4389ceb4e5f3c87b1eadcc3d09f52"
+    },
+    "build": {
+      "at": "2026-12-12T10:13:06+01:00",
+      "note": "",
+      "evidence": "review fixes F1+F2: python3 -m pytest -q (plugins/jb-sdlc-plugin): 348 passed, 1 skipped; guarded recipe simulated: failed or empty P writes nothing; real recipe run saved a 79-line delta diff and left the tree clean"
+    },
+    "review": {
+      "at": "2026-12-12T10:14:07+01:00",
+      "note": "1 important fixed (seat-input recipe guard), 1 nit fixed (README fragment), 5 deferred to Follow-ups",
+      "sha256": "e8f82e1f8ab325e3f908cb72f71916d88cabc252fedbc9d37b0d346e2580e015"
+    },
+    "ship": {
+      "at": "2026-12-12T10:14:32+01:00",
+      "note": ""
     }
   },
   "council": true,
@@ -59,6 +73,22 @@
     {
       "at": "2026-12-12T10:02:45+01:00",
       "event": "reopened build: review fixes: F1 guard seat-input recipe with && and [ -n $P ]; F2 repair README conformance fragment (user: Approve F1 and F2)"
+    },
+    {
+      "at": "2026-12-12T10:13:06+01:00",
+      "event": "approved build"
+    },
+    {
+      "at": "2026-12-12T10:13:36+01:00",
+      "event": "council review: APPROVE (round 2)"
+    },
+    {
+      "at": "2026-12-12T10:14:07+01:00",
+      "event": "approved review"
+    },
+    {
+      "at": "2026-12-12T10:14:32+01:00",
+      "event": "approved ship"
     }
   ],
   "verdicts": {
@@ -70,11 +100,15 @@
       "sha256": "a2fdcd9c2cabfceb2f365ff7e82e639abab4389ceb4e5f3c87b1eadcc3d09f52"
     },
     "review": {
-      "round": 1,
-      "verdict": "REVISE",
+      "round": 2,
+      "verdict": "APPROVE",
       "track": "full",
-      "at": "2026-12-12T10:02:20+01:00",
-      "head": "257f681df6939827da866eddc88eeef419cd48aa"
+      "at": "2026-12-12T10:13:36+01:00",
+      "head": "aa422c32bc4bd0c768b53dae6a6877ee03128729"
     }
+  },
+  "conformance_run": {
+    "head": "aa422c32bc4bd0c768b53dae6a6877ee03128729",
+    "gaps": []
   }
 }
