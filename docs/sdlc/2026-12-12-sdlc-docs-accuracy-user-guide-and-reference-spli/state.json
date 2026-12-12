@@ -1,0 +1,70 @@
+{
+  "title": "SDLC docs: accuracy, user guide and reference split",
+  "slug": "sdlc-docs-accuracy-user-guide-and-reference-spli",
+  "track": "full",
+  "branch": "feature/sdlc-docs-accuracy-user-guide-and-reference-spli",
+  "base": "main",
+  "created": "2026-12-12T10:48:56+01:00",
+  "approvals": {
+    "spec": {
+      "at": "2026-12-12T11:03:55+01:00",
+      "note": "Approve the amended spec",
+      "sha256": "82e50149522d66b8f4d2034ddf313b7035c064704809cceba37683dd1f4c9f69"
+    },
+    "plan": {
+      "at": "2026-12-12T11:16:19+01:00",
+      "note": "Apply the fix, override, approve (Recommended)",
+      "sha256": "8cc2eb414ff4c33e5b4a7bb65a6fd9c09c66bd402c1ac53dd5cc9aa3e0652b18"
+    }
+  },
+  "council": true,
+  "conformance": true,
+  "history": [
+    {
+      "at": "2026-12-12T10:48:56+01:00",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-12T10:48:56+01:00",
+      "event": "rationale: more than 5 files: plugins/jb-sdlc-plugin/README.md (632 lines) split into a guide plus ~6 docs/ files, plugin.json, .claude-plugin/marketplace.json, skills/sdlc*/SKILL.md, references/council.md, tests/test_council.py:57,68 and tests/test_conformance.py:815,834 pin README text; `wc -w plugins/jb-sdlc-plugin/README.md` is about 6100 words"
+    },
+    {
+      "at": "2026-12-12T10:49:57+01:00",
+      "event": "approved spec"
+    },
+    {
+      "at": "2026-12-12T10:58:29+01:00",
+      "event": "council plan: REVISE (round 1)"
+    },
+    {
+      "at": "2026-12-12T11:03:55+01:00",
+      "event": "approved spec"
+    },
+    {
+      "at": "2026-12-12T11:08:40+01:00",
+      "event": "council plan: REVISE (round 2)"
+    },
+    {
+      "at": "2026-12-12T11:13:05+01:00",
+      "event": "council plan: ESCALATED (round 3)"
+    },
+    {
+      "at": "2026-12-12T11:16:13+01:00",
+      "event": "council plan: OVERRIDDEN (round 3): Apply the fix, override, approve (Recommended): user accepts the round-3 escalation after the Step 3/4 ordering fix"
+    },
+    {
+      "at": "2026-12-12T11:16:19+01:00",
+      "event": "approved plan"
+    }
+  ],
+  "verdicts": {
+    "plan": {
+      "round": 3,
+      "verdict": "OVERRIDDEN",
+      "track": "full",
+      "at": "2026-12-12T11:16:13+01:00",
+      "note": "Apply the fix, override, approve (Recommended): user accepts the round-3 escalation after the Step 3/4 ordering fix",
+      "sha256": "8cc2eb414ff4c33e5b4a7bb65a6fd9c09c66bd402c1ac53dd5cc9aa3e0652b18"
+    }
+  }
+}
