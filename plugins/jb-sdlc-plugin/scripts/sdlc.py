@@ -59,7 +59,9 @@ MODES = ("economy", "auto")
 SDLC_DIR = Path("docs") / "sdlc"
 RISK = re.compile(r"\b(?:money|loan|amortiz|amortis|auth|token|secret|migrat|schema|codesign|notariz|iban)", re.I)
 _SENSITIVE = re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,}[A-Z0-9]{0,3}\b"
-                        r"|\d[\d.,\s]*\s?(?:kr|nok|eur|usd|sek|dkk|gbp)\b|[€$£]\s?\d|\d\s?[€$£]", re.I)
+                        r"|\d[\d.,\s]*\s?(?:kr|nok|eur|usd|sek|dkk|gbp)\b|[€$£]\s?\d|\d\s?[€$£]"
+                        r"|\b(?:kr|nok|eur|usd|sek|dkk|gbp)\s?\d|\d\s?(?:kroner|kronor|euros?|dollars?|pounds?)\b"
+                        r"|\d\s?k\b|\d{4,}", re.I)
 
 
 def mode_of(state: dict) -> str:
@@ -1177,7 +1179,7 @@ def parse_round(text: str, track: str, mode: str = "auto") -> tuple[dict, list[s
     if flagged and judge is None and not eco:
         errs.append("a seat said REVISE or raised an important finding, so the round needs a '### Judge' section")
     if eco:  # no judge: the seat's verdict is the round's
-        jv = "REVISE" if revised else None
+        jv = "REVISE" if flagged else None
     verdict = "APPROVE" if jv in (None, "APPROVE") else ("ESCALATED" if n >= MAX_ROUNDS else "REVISE")
     return {"round": n, "judge": judge is not None and not eco, "verdict": verdict}, errs
 

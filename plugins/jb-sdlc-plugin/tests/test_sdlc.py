@@ -2188,13 +2188,16 @@ class TestModes(Repo):
         self.assertTrue(any("user: cheap run is fine" in h["event"] for h in self.state()["history"]))
 
     def test_ack_rejects_amounts_and_ibans(self):
-        for bad in ("NO9386011117947 ok", "ok, 5000 kr", "ok $12", "ok 1 200,50 EUR"):
+        for bad in ("NO9386011117947 ok", "ok, 5000 kr", "ok $12", "ok 1 200,50 EUR",
+                    "NOK 5000", "EUR 1200", "5000 kroner", "12 euros", "9 dollars", "ok 5k", "ref 123456"):
             r = self.economy("Loan label", "--ack", bad)
             self.assertNotEqual(r.returncode, 0, bad)
             self.assertIn("amounts or IBANs", r.stderr)
         self.assertNotEqual(self.economy("Loan label", "--ack", " ").returncode, 0)
-        self.economy()
+        self.assertEqual(self.economy("Loan label", "--ack", "user said go ahead, 2 files").returncode, 0)
         r = cli(self.repo, "mode", "auto", "--note", "ok for 5000 kr", check=False)
+        self.assertIn("amounts or IBANs", r.stderr)
+        r = cli(self.repo, "mode", "auto", "--note", "NOK 5000", check=False)
         self.assertIn("amounts or IBANs", r.stderr)
 
     def test_track_switch_to_full_needs_ack_and_checks_before_changing_state(self):

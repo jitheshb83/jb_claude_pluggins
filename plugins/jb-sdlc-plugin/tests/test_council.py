@@ -149,6 +149,13 @@ class EconomyTest(CouncilBase):
             self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.state()["verdicts"]["review"]["verdict"], "ESCALATED")
 
+    def test_economy_important_row_is_revise_even_if_seat_says_approve(self):
+        self.seed(seats=1, phase="review")
+        self.write_round(seat("A", CITED, verdict="APPROVE"), phase="review")
+        r = self.record("review")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.state()["verdicts"]["review"]["verdict"], "REVISE")
+
     def test_economy_has_no_plan_council(self):
         self.write_round(seat("A"))
         self.seed(seats=1)
